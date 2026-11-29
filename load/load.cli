@@ -14,13 +14,14 @@ include <load/options-types.hxx>;
 "\summary=load repositories into brep package database"
 
 {
-  "<options> <loadtab>",
+  "<options> <loadtab> <file> <pkg> <ver>",
 
   "\h|SYNOPSIS|
 
    \c{\b{brep-load --help}\n
       \b{brep-load --version}\n
-      \b{brep-load} [<options>] <loadtab>}
+      \b{brep-load} [<options>] <loadtab>\n
+      \b{brep-load} [<options>] \b{--overrides-file} <file> <loadtab> [<pkg>[\b{/}<ver>]...]}
 
    \h|DESCRIPTION|
 
@@ -152,8 +153,10 @@ class options
   brep::path --overrides-file
   {
     "<file>",
-    "Read package manifest overrides from the specified manifest fragment
-     file and apply them to packages being loaded."
+    "Read package manifest overrides from the specified manifest fragment file
+     and apply them to packages being loaded. If the <loadtab> argument is
+     followed by the package names with optional versions, then only apply
+     overrides to the specified packages."
   }
 
   std::string --db-user|-u

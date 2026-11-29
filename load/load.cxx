@@ -4,6 +4,7 @@
 #include <signal.h> // signal()
 
 #include <map>
+#include <set>
 #include <cerrno>
 #include <chrono>
 #include <thread>   // this_thread::sleep_for()
@@ -40,6 +41,9 @@
 using std::cout;
 using std::cerr;
 using std::endl;
+
+using std::map;
+using std::set;
 
 using namespace std::this_thread;
 using namespace odb::core;
@@ -370,13 +374,9 @@ repository_info (const options& lo, const string& rl, const cstrings& options)
   }
 }
 
-// Map of package versions to their metadata information in the form it is
-// stored in the database (reviews summary, etc).
+// Package name and version pair.
 //
-// This map is filled by recursively traversing the metadata directory and
-// parsing the encountered metadata manifest files (reviews.manifest, etc; see
-// --metadata option for background on metadata). Afterwards, this map is used
-// as a data source for the being persisted/updated package objects.
+// It is normally used as a key for various package maps and sets.
 //
 struct package_version_key
 {
@@ -396,6 +396,14 @@ struct package_version_key
   }
 };
 
+// Map of package versions to their metadata information in the form it is
+// stored in the database (reviews summary, etc).
+//
+// This map is filled by recursively traversing the metadata directory and
+// parsing the encountered metadata manifest files (reviews.manifest, etc; see
+// --metadata option for background on metadata). Afterwards, this map is used
+// as a data source for the being persisted/updated package objects.
+//
 class package_version_metadata
 {
 public:
@@ -417,11 +425,13 @@ public:
   }
 };
 
-using package_version_metadata_map = std::map<package_version_key,
-                                              package_version_metadata>;
+using package_version_metadata_map = map<package_version_key,
+                                         package_version_metadata>;
 
-// Load the repository packages from the packages.manifest file and persist
-// the repository. Should be called once per repository.
+// Load the repository packages from the packages.manifest file, apply the
+// specified manifest overrides to the specified packages (override_pkgs) or
+// to all packages (override_pkgs is empty), and persist the repository.
+// Should be called once per repository.
 //
 static void
 load_packages (const options& lo,
@@ -431,6 +441,7 @@ load_packages (const options& lo,
                bool ignore_unknown,
                const manifest_name_values& overrides,
                const string& overrides_name,
+               const set<package_version_key>& override_pkgs,
                optional<package_version_metadata_map>& metadata)
 {
   // packages_timestamp other than timestamp_nonexistent signals the
@@ -504,7 +515,12 @@ load_packages (const options& lo,
     {
       // Apply the package manifest overrides.
       //
-      if (!overrides.empty ())
+      if (!overrides.empty () &&
+          (override_pkgs.empty () ||
+           override_pkgs.find (package_version_key (pm.name, version ())) !=
+             override_pkgs.end () ||
+           override_pkgs.find (package_version_key (pm.name, pm.version)) !=
+             override_pkgs.end ()))
       try
       {
         pm.override (overrides, overrides_name);
@@ -1257,6 +1273,7 @@ load_repositories (const options& lo,
                    ignore_unknown,
                    manifest_name_values () /* overrides */,
                    "" /* overrides_name */,
+                   set<package_version_key> () /* override_pkgs */,
                    metadata);
 
     load_repositories (lo,
@@ -1769,7 +1786,7 @@ try
     throw failed ();
   }
 
-  cli::argv_scanner scan (argc, argv, true);
+  cli::argv_scanner scan (argc, argv);
   options ops (scan);
 
   // Version.
@@ -1803,14 +1820,41 @@ try
     return p.wait () ? 0 : 1;
   }
 
-  if (argc < 2)
+  if (!scan.more ())
   {
     cerr << "error: configuration file expected" << endl
          << help_info << endl;
     throw failed ();
   }
 
-  if (argc > 2)
+  path load_tab (scan.next ());
+
+  set<package_version_key> override_pkgs;
+  if (ops.overrides_file_specified ())
+  {
+    while (scan.more ())
+    {
+      string a (scan.next ());
+
+      try
+      {
+        package_name n (extract_package_name (a));
+
+        // Note: is empty if not specified on the command line.
+        //
+        version v (extract_package_version (a));
+
+        override_pkgs.emplace (move (n), move (v));
+      }
+      catch (const invalid_argument& e)
+      {
+        cerr << "error: invalid override package '" << a << "': " << e << endl
+             << help_info << endl;
+        throw failed ();
+      }
+    }
+  }
+  else if (scan.more ())
   {
     cerr << "error: unexpected argument encountered" << endl
          << help_info << endl;
@@ -1924,7 +1968,7 @@ try
   // Load the description of all the internal repositories from the
   // configuration file.
   //
-  internal_repositories irs (load_repositories (path (argv[1])));
+  internal_repositories irs (load_repositories (load_tab));
 
   // Prevent several brep utility instances from updating the package database
   // simultaneously.
@@ -2321,6 +2365,7 @@ try
                      ops.ignore_unknown (),
                      overrides,
                      ops.overrides_file ().string (),
+                     override_pkgs,
                      metadata);
     }
 

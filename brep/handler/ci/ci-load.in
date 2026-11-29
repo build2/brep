@@ -21,7 +21,7 @@
 # <loader-options>
 #  Loader options (normally --db-*).
 #
-usage="usage: $0 [--result-url <url>] <loader-path> [<loader-options>] <dir>"
+usage="usage: $0 [<options>] <loader-path> [<loader-options>] <dir>"
 
 verbose= #true
 
@@ -210,19 +210,32 @@ cache_dir="$data_dir/cache"
 run mkdir "$cache_dir"
 dump_repository_manifests "$repository" "$cache_dir" "$fetch_timeout"
 
-# Filter the packages manifest keeping only the packages listed in the request
-# manifest. Keep all the packages if the request specified no packages.
+# Now, as all the required data is retrieved, the overall plan is as follows:
 #
+# - Parse the packages manifest, saving the names and versions of all the
+#   packages in the repository and caching the manifest name value pairs for
+#   subsequent filtering.
+#
+# - While parsing, mark the packages specified by the user (belong to the
+#   request manifest packages list or this list is empty) as primary and save
+#   the names of their test packages, if present.
+#
+# - Mark the repository packages with names belonging to the test packages
+#   list, as test packages. Note that this may turn some primary packages into
+#   test packages (e.g., the user specified the primary package and its test
+#   package explicitly).
+#
+# - Serialize the cached manifests of the primary and test packages,
+#   overwriting the original packages manifest file.
+#
+# - Load the potentially reduced repository into the brep package database.
+#   Note that overrides are only applied to primary packages, not tests.
+#
+declare -A repo_packages
+declare -A test_packages
 
-# Resulting manifest.
-#
 packages_manifest_names=()
 packages_manifest_values=()
-
-# While at it, set the repository display name to the first package's project
-# name.
-#
-display_name=
 
 manifest_parser_start "$cache_dir/packages.manifest"
 
@@ -232,12 +245,146 @@ manifest_parser_start "$cache_dir/packages.manifest"
 # Note that the first manifest case is special in that we will see its version
 # value (empty name) first while for others -- last, as part of the previous
 # manifest. We try to deal with this irregularity by reducing the first case
-# (manifest_version is empty) to "as-if" it followed another manifest.
+# (package name is empty) to "as-if" it followed another manifest.
+#
+more=true
+while [[ "$more" ]]; do
+
+  more=
+
+  tests=()
+
+  while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
+
+    # We could probably skip some non-essential manifest values to reduce
+    # memory and disc space consumption (description, changes, etc). Let's,
+    # however, keep it simple for now. If we ever decide to implement that,
+    # remember to also skip their complement values (*-type, etc).
+    #
+    packages_manifest_names+=("$n")
+    packages_manifest_values+=("$v")
+
+    case "$n" in
+      "") # Start of (next) manifest.
+        more=true
+        break
+        ;;
+
+      name)    name="$v"    ;;
+      version) version="$v" ;;
+
+      tests|examples|benchmarks)
+
+        # Extract the package name from the tests, etc value.
+	      #
+	      # Note that we don't (and can't, really) consider the condition, the
+	      # same as when brep prepares the task manifest.
+        #
+        # Also note that in the multi-line mode the tests manifest value may
+        # contain newlines and leading (untrimmed) whitespaces. Thus, prior to
+        # extracting the package name using sed, for simplicity, let's
+        # translate all the whitespaces into the space characters.
+        #
+        p="$(tr '[:space:]' ' ' <<<"$v" | sed -n -re 's/^ *(\* *)?([a-zA-Z0-9._+-]+).*$/\2/p')"
+
+        if [[ -z "$p" ]]; then
+          exit_with_manifest 422 "unable to parse '$n' manifest value '$v'"
+        fi
+
+        tests+=("$p")
+        ;;
+    esac
+  done
+
+  # Reduce the first manifest case.
+  #
+  if [[ -z "$name" ]]; then
+    continue
+  fi
+
+  # Save the package into the repository package list. If this package is
+  # specified by the user, then mark it as primary and save its test package
+  # names, if present.
+  #
+  # Note that later, we may potentially turn such a primary package into the
+  # test package.
+  #
+  if [[ "${#packages[@]}" -eq 0 || \
+        -v "packages[$name]"    || \
+        -v "packages[$name/$version]" ]]; then
+    repo_packages["$name/$version"]="primary"
+
+    for p in "${tests[@]}"; do
+      test_packages["$p"]=true
+    done
+  else
+    repo_packages["$name/$version"]=
+  fi
+
+  # If this package is listed in the request manifest, then mark it as
+  # existing.
+  #
+  if [[ "${#packages[@]}" -ne 0 ]]; then
+    if [[ -v "packages[$name]" ]]; then
+      packages["$name"]=
+    fi
+    if [[ -v "packages[$name/$version]" ]]; then
+      packages["$name/$version"]=
+    fi
+  fi
+done
+
+manifest_parser_finish
+
+# Verify that all the listed in the request manifest packages are present in
+# the repository.
+#
+for p in "${!packages[@]}"; do
+  if [[ "${packages[$p]}" ]]; then
+    exit_with_manifest 422 "unknown package $p"
+  fi
+done
+
+# Mark the repository packages, which are referred to from the tests,
+# examples, and benchmarks manifest values of the primary packages, as test
+# packages.
+#
+# Note that here we may potentially turn some primary packages into tests.
+#
+for pv in "${!repo_packages[@]}"; do
+  # Extract the package name from the '<name>/<version>' representation.
+  #
+  p="$(sed -n -re 's%^([^/]+)/.+$%\1%p' <<<"$pv")"
+
+  if [[ -v "test_packages[$p]" ]]; then
+    repo_packages["$pv"]="test"
+  fi
+done
+
+# Stash the original packages manifest file for troubleshooting.
+#
+run mv "$cache_dir/packages.manifest" "$cache_dir/packages.manifest.orig"
+
+# Filter the packages manifest, keeping only the primary and test packages,
+# and serializing it at the original packages manifest path.
+#
+manifest_serializer_start "$cache_dir/packages.manifest"
+
+# While at it, set the repository display name to the first package's project
+# name.
+#
+display_name=
+
+# Similar to the above packages manifest parsing, the outer loop iterates over
+# the cached package manifests, while the inner loop iterates over manifest
+# values in each such manifest. Similarly, we need to deal with the manifest
+# version value irregularity.
 #
 manifest_names=()
 manifest_values=()
 manifest_version=
 
+i=0
 more=true
 while [[ "$more" ]]; do
 
@@ -249,7 +396,12 @@ while [[ "$more" ]]; do
   more=
   project=
 
-  while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
+  while [[ $i -ne "${#packages_manifest_names[@]}" ]]; do
+
+    n="${packages_manifest_names[$i]}"
+    v="${packages_manifest_values[$i]}"
+    i=$(($i + 1))
+
     case "$n" in
       "") # Start of (next) manifest.
         more=true
@@ -272,22 +424,20 @@ while [[ "$more" ]]; do
     continue
   fi
 
-  # Add or filter out the manifest, if present.
+  # Filter out the manifest, if this is not a primary nor a test package.
   #
-  if [[ "${#packages[@]}" -ne 0 ]]; then
-    if [[ -v "packages[$name]" ]]; then
-      packages["$name"]=
-      packages["$name/$version"]= # Clear it either, as may also be present.
-    elif [[ -v "packages[$name/$version]" ]]; then
-      packages["$name/$version"]=
-    else
-      continue # Skip.
-    fi
+  if [[ -z "${repo_packages[$name/$version]}" ]]; then
+    continue # Skip.
   fi
 
-  packages_manifest_names+=("${manifest_names[@]}")
-  packages_manifest_values+=("${manifest_values[@]}")
+  # Serialize the manifest.
+  #
+  for ((j=0; j != "${#manifest_names[@]}"; ++j)); do
+    manifest_serialize "${manifest_names[$j]}" "${manifest_values[$j]}"
+  done
 
+  # Set the display name, unless it is already set.
+  #
   if [[ -z "$display_name" ]]; then
     if [[ -n "$project" ]]; then
       display_name="$project"
@@ -297,16 +447,7 @@ while [[ "$more" ]]; do
   fi
 done
 
-manifest_parser_finish
-
-# Verify that all the listed in the request manifest packages are present in
-# the repository.
-#
-for p in "${!packages[@]}"; do
-  if [[ "${packages[$p]}" ]]; then
-    exit_with_manifest 422 "unknown package $p"
-  fi
-done
+manifest_serializer_finish
 
 # Verify that the repository is not empty. Failed that, the repository display
 # name wouldn't be set.
@@ -315,30 +456,23 @@ if [[ -z "$display_name" ]]; then
   exit_with_manifest 422 "no packages in repository"
 fi
 
-# Stash the original packages manifest file for troubleshooting.
-#
-run mv "$cache_dir/packages.manifest" "$cache_dir/packages.manifest.orig"
-
-# Serialize the filtered packages manifest.
-#
-manifest_serializer_start "$cache_dir/packages.manifest"
-
-for ((i=0; i != "${#packages_manifest_names[@]}"; ++i)); do
-  manifest_serialize "${packages_manifest_names[$i]}" \
-                     "${packages_manifest_values[$i]}"
-done
-
-manifest_serializer_finish
-
 # Create the brep-load(1) loadtab file.
 #
 loadtab="$data_dir/loadtab"
 run echo "$repository $display_name cache:cache" >"$loadtab"
 
-# Apply overrides, if uploaded.
+loader_arguments=("$loadtab")
+
+# Apply overrides, if uploaded, to the primary packages.
 #
 if [[ -f "$data_dir/overrides.manifest" ]]; then
   loader_options+=(--overrides-file "$data_dir/overrides.manifest")
+
+  for pv in "${!repo_packages[@]}"; do
+    if [[ "${repo_packages[$pv]}" == "primary" ]]; then
+      loader_arguments+=("$pv")
+    fi
+  done
 fi
 
 # Load the requested repository packages into the brep package database for
@@ -368,7 +502,7 @@ if [[ -n "$service_id" ]]; then
   fi
 fi
 
-run "$loader" "${loader_options[@]}" "$loadtab"
+run "$loader" "${loader_options[@]}" "${loader_arguments[@]}"
 
 # Remove the no longer needed CI request data directory.
 #
