@@ -122,7 +122,8 @@ namespace brep
     // Package build configuration variants.
     //
     // Note: always contains an entry for the base package configuration
-    //       (empty key), potentially with an empty arguments list.
+    //       (empty key), potentially with an empty arguments list (see
+    //       package_build_config_variants() for details).
     //
     std::map<string, string> package_config_variant_map_;
   };

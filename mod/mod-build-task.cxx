@@ -1188,12 +1188,8 @@ handle (request& rq, response& rs)
         //
         vector<build> r;
 
-        // Note that the base package configuration is always present in the
-        // package configuration variants map (empty key).
-        //
         tenant_service_build_queued::build_queued_hints qhs {
-          true /* single_package_version */,
-          package_config_variant_map_.size () == 1 /* single_package_config */};
+          true /* single_package_version */, true /* single_package_config */};
 
         pkg_query q (pkg_query::build_package::id.tenant == b.tenant);
 
@@ -1210,14 +1206,14 @@ handle (request& rq, response& rs)
 
           // Note that the 'default' build configuration is always present.
           //
-          if (p.configs.size () != 1)
-            qhs.single_package_config = false;
-
-          // Note that we assume that the tenant created by third-party
-          // service may not be interactive. Thus, we don't skip the package
-          // configuration variants.
+          // Also note that the base package configuration is always present
+          // in the package configuration variants map (empty key). Also, in
+          // the interactive mode we only consider the base configuration (see
+          // below).
           //
-          assert (!tp.interactive);
+          if (p.configs.size () != 1 ||
+              (!tp.interactive && package_config_variant_map_.size () != 1))
+            qhs.single_package_config = false;
 
           for (const build_package_config& pc: p.configs)
           {
@@ -1227,6 +1223,12 @@ handle (request& rq, response& rs)
               {
                 for (const auto& pcv: package_config_variant_map_)
                 {
+                  // For the interactive build, only consider the base package
+                  // configuration.
+                  //
+                  if (tp.interactive && !pcv.first.empty ())
+                    continue;
+
                   build_id id (
                     p.id,
                     tc.target, tc.name,
