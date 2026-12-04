@@ -5,10 +5,11 @@
 
 # Simple package submission handler with directory storage.
 #
-# Validate the package archive located in the specified submission directory
-# extracting and parsing the package manifest (saved as package.manifest in
-# the submission directory). Keep the submission directory unless simulating.
-# Write the submission result manifest to stdout.
+# Validate the package archives located in the specified submission directory
+# extracting and parsing the package manifests (saved as
+# <name>-<version>.manifest files in the submission directory). Keep the
+# submission directory unless simulating. Write the submission result manifest
+# to stdout.
 #
 usage="usage: $0 <dir>"
 
@@ -52,58 +53,73 @@ export BPKG_FETCH_CACHE=0
 #
 manifest_parser_start "$data_dir/request.manifest"
 
-archive=
+archives=()
 simulate=
 
 while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
   case "$n" in
-    archive)  archive="$v"  ;;
-    simulate) simulate="$v" ;;
+    archive)  archives+=("$v") ;;
+    simulate) simulate="$v"    ;;
   esac
 done
 
 manifest_parser_finish
 
-if [ -z "$archive" ]; then
-  error "archive manifest value expected"
+if [ "${#archives[@]}" -eq 0 ]; then
+  error "archive manifest values expected"
 fi
 
 if [ -n "$simulate" -a "$simulate" != "success" ]; then
   exit_with_manifest 400 "unrecognized simulation outcome '$simulate'"
 fi
 
-m="$data_dir/package.manifest"
-extract_package_manifest "$data_dir/$archive" "$m"
-
-# Parse the package manifest and obtain the package name and version.
+# Iterate over the package archives, extract the package manifests, parse them
+# and obtain the package names and versions. While at it, compose the space
+# separated list of package versions for tracing, response message, etc.
 #
-manifest_parser_start "$m"
+pkgs=
+for a in "${archives[@]}"; do
+  m="$data_dir/package.manifest"
+  extract_package_manifest "$data_dir/$a" "$m"
 
-name=
-version=
+  manifest_parser_start "$m"
 
-while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
-  case "$n" in
-    name)    name="$v"    ;;
-    version) version="$v" ;;
-  esac
+  name=
+  version=
+
+  while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
+    case "$n" in
+      name)    name="$v"    ;;
+      version) version="$v" ;;
+    esac
+  done
+
+  manifest_parser_finish
+
+  if [ -z "$name" ]; then
+    error "name manifest value expected in $m"
+  fi
+
+  if [ -z "$version" ]; then
+    error "version manifest value expected in $m"
+  fi
+
+  # Save the extracted manifest under the <name>-<version>.manifest name.
+  #
+  run mv "$m" "$data_dir/$name-$version.manifest"
+
+  if [[ -z "$pkgs" ]]; then
+    pkgs="$name/$version"
+  else
+    pkgs="$pkgs $name/$version"
+  fi
 done
-
-manifest_parser_finish
-
-if [ -z "$name" ]; then
-  error "name manifest value expected"
-fi
-
-if [ -z "$version" ]; then
-  error "version manifest value expected"
-fi
 
 if [ -n "$simulate" ]; then
   run rm -r "$data_dir"
-  trace "package submission is simulated: $name/$version"
+  trace "package submission is simulated: $pkgs"
 else
-  trace "package submission is queued: $name/$version"
+  trace "package submission is queued: $pkgs"
 fi
 
-exit_with_manifest 200 "package submission is queued: $name/$version"
+exit_with_manifest 200 "package submission is queued: $pkgs"
