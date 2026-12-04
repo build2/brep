@@ -319,7 +319,7 @@ function auth_package () # <project> <package> <control> <repo-dir>
     manifest_parser_finish
 
     if [ "$r" != "package" ]; then
-      exit_with_manifest 401 "package owner authentication failed$info"
+      exit_with_manifest 401 "package owner authentication failed for $pkg$info"
     fi
   fi
 
@@ -353,7 +353,7 @@ function auth_package_unknown () # <package> <repo-dir>
 
     if [ -n "$f" ]; then
       trace "found: $f"
-      exit_with_manifest 401 "package owner authentication failed"
+      exit_with_manifest 401 "package owner authentication failed for $pkg"
     fi
   fi
 }

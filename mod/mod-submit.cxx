@@ -186,8 +186,8 @@ handle (request& rq, response& rs)
   const name_values& rps (rq.parameters (0 /* limit */));
 
   // If there is no request parameters then we respond with the submission
-  // form XHTML, if configured. Otherwise, will proceed as for the submission
-  // request and will fail (missing parameters).
+  // form XHTML, if configured. Otherwise (not configured), will proceed as
+  // for the submission request and will fail (missing parameters).
   //
   if (rps.empty () && form_ != nullptr)
   {
@@ -241,17 +241,45 @@ handle (request& rq, response& rs)
     return true;
   }
 
-  const string& archive (params.archive ());
-  const string& sha256sum (params.sha256sum ());
+  const strings& archives (params.archive ());
+  const strings& sha256sums (params.sha256sum ());
 
-  if (archive.empty ())
-    return respond_manifest (400, "package archive expected");
+  if (archives.empty ())
+    return respond_manifest (400, "package archives expected");
 
-  if (sha256sum.empty ())
-    return respond_manifest (400, "package archive checksum expected");
+  if (sha256sums.size () != archives.size ())
+    return respond_manifest (
+      400,
+      "archive and sha256sum parameters counts mismatch");
 
-  if (sha256sum.size () != 64)
-    return respond_manifest (400, "invalid package archive checksum");
+  // Calculate the submission checksum over the ordered archive checksums.
+  //
+  string sha256sum;
+  {
+    vector<reference_wrapper<const string>> sums;
+    sums.reserve (sha256sums.size ());
+
+    for (const string& s: sha256sums)
+    {
+      if (s.size () != 64)
+        return respond_manifest (
+          400,
+          "invalid package archive checksum '" + s + "'");
+
+      sums.insert (lower_bound (sums.begin (), sums.end (), s,
+                                [] (const string& x, const string& y)
+                                {
+                                  return x < y;
+                                }),
+                   s);
+    }
+
+    sha256 cs;
+    for (const string& s: sums)
+      cs.append (s);
+
+    sha256sum = cs.string ();
+  }
 
   // Verify that unknown parameter values satisfy the requirements (contain
   // only UTF-8 encoded graphic characters plus '\t', '\r', and '\n').
@@ -267,7 +295,7 @@ handle (request& rq, response& rs)
                                "invalid parameter " + nv.name + ": " + what);
   }
 
-  // Note that from now on the result manifest we respond with will contain
+  // Note that from now on, the result manifest we respond with will contain
   // the reference value.
   //
   ref = string (sha256sum, 0, 12);
@@ -278,7 +306,7 @@ handle (request& rq, response& rs)
   //
   dir_path dd (options_->submit_data () / dir_path (ref));
 
-  if (dir_exists (dd) || simulate == "duplicate-archive")
+  if (dir_exists (dd) || simulate == "duplicate-submission")
     return respond_manifest (422, "duplicate submission");
 
   // Create the temporary submission data directory.
@@ -307,9 +335,10 @@ handle (request& rq, response& rs)
         throw_generic_error (EEXIST);
     }
   }
-  catch (const invalid_path&)
+  catch (const invalid_path& e)
   {
-    return respond_manifest (400, "invalid package archive checksum");
+    error << "invalid submission directory path '" << e.path << "'";
+    return respond_error ();
   }
   catch (const system_error& e)
   {
@@ -319,70 +348,97 @@ handle (request& rq, response& rs)
 
   auto_rmdir tdr (td);
 
-  // Save the package archive into the temporary directory and verify its
-  // checksum.
+  // Save the package archives into the temporary directory and verify their
+  // checksums. Also, stash the archive names.
   //
-  // Note that the archive file name can potentially contain directory path
-  // in the client's form (e.g., Windows), so let's strip it if that's the
-  // case.
-  //
-  path a;
-  path af;
-
-  try
+  paths archive_names; // Simple paths.
   {
-    size_t n (archive.find_last_of ("\\/"));
-    a = path (n != string::npos ? string (archive, n + 1) : archive);
-    af = td / a;
-  }
-  catch (const invalid_path&)
-  {
-    return respond_manifest (400, "invalid package archive name");
-  }
+    archive_names.reserve (archives.size ());
 
-  try
-  {
-    istream& is (rq.open_upload ("archive"));
-
-    // Note that istream::read() sets failbit if unable to read the requested
-    // number of bytes.
-    //
-    is.exceptions (istream::badbit);
-
-    sha256 sha;
-    char buf[8192];
-    ofdstream os (af, fdopen_mode::binary);
-
-    while (!eof (is))
+    size_t j (0);
+    for (size_t i (0); i != rps.size (); ++i)
     {
-      is.read (buf, sizeof (buf));
+      if (rps[i].name != "archive")
+        continue;
 
-      if (size_t n = is.gcount ())
+      const optional<string>& archive (rps[i].value);
+
+      if (!archive || archive->empty ())
+        throw invalid_path ("");
+
+      // Note that the archive file name can potentially contain directory path
+      // in the client's form (e.g., Windows), so let's strip it if that's the
+      // case.
+      //
+      path a;
+      path af;
+
+      try
       {
-        sha.append (buf, n);
-        os.write (buf, n);
+        size_t n (archive->find_last_of ("\\/"));
+        a = path (n != string::npos ? string (*archive, n + 1) : *archive);
+        af = td / a;
       }
+      catch (const invalid_path& e)
+      {
+        return respond_manifest (
+          400,
+          "invalid package archive name '" + e.path + "'");
+      }
+
+      try
+      {
+        istream& is (rq.open_upload (i));
+
+        // Note that istream::read() sets failbit if unable to read the
+        // requested number of bytes.
+        //
+        is.exceptions (istream::badbit);
+
+        sha256 cs;
+        char buf[8192];
+        ofdstream os (af, fdopen_mode::binary);
+
+        while (!eof (is))
+        {
+          is.read (buf, sizeof (buf));
+
+          if (size_t n = is.gcount ())
+          {
+            cs.append (buf, n);
+            os.write (buf, n);
+          }
+        }
+
+        os.close ();
+
+        // Respond with the unprocessable entity (422) code for the archive
+        // checksum mismatch.
+        //
+        if (cs.string () != sha256sums[j++])
+          return respond_manifest (
+            422,
+            "package archive '" + a.string () + "' checksum mismatch");
+      }
+      // Note that invalid_argument (thrown by open_upload() function call)
+      // can mean both no archive upload or invalid index.
+      //
+      catch (const invalid_argument&)
+      {
+        return respond_manifest (
+          400,
+          "package archive '" + a.string () + "' upload expected");
+      }
+      catch (const io_error& e)
+      {
+        error << "unable to write package archive '" << af << "': " << e;
+        return respond_error ();
+      }
+
+      archive_names.emplace_back (move (a));
     }
 
-    os.close ();
-
-    // Respond with the unprocessable entity (422) code for the archive
-    // checksum mismatch.
-    //
-    if (sha.string () != sha256sum)
-      return respond_manifest (422, "package archive checksum mismatch");
-  }
-  // Note that invalid_argument (thrown by open_upload() function call) can
-  // mean both no archive upload or multiple archive uploads.
-  //
-  catch (const invalid_argument&)
-  {
-    return respond_manifest (400, "package archive upload expected");
-  }
-  catch (const io_error& e)
-  {
-    error << "unable to write package archive '" << af << "': " << e;
-    return respond_error ();
+    assert (archive_names.size () == archives.size ());
   }
 
   // Serialize the submission request manifest to a stream. On the
@@ -392,7 +448,11 @@ handle (request& rq, response& rs)
   //
   timestamp ts (system_clock::now ());
 
-  auto rqm = [&a, &sha256sum, &ts, &simulate, &rq, &rps, &respond_manifest]
+  auto rqm = [&archive_names, &sha256sums,
+              &ts,
+              &simulate,
+              &rq, &rps,
+              &respond_manifest]
     (ostream& os, bool long_lines = false) -> bool
   {
     try
@@ -401,9 +461,13 @@ handle (request& rq, response& rs)
 
       // Serialize the submission manifest header.
       //
-      s.next ("", "1");                // Start of manifest.
-      s.next ("archive", a.string ());
-      s.next ("sha256sum", sha256sum);
+      s.next ("", "1"); // Start of manifest.
+
+      for (size_t i (0); i != archive_names.size (); ++i)
+      {
+        s.next ("archive", archive_names[i].string ());
+        s.next ("sha256sum", sha256sums[i]);
+      }
 
       s.next ("timestamp",
               butl::to_string (ts,
@@ -576,7 +640,6 @@ handle (request& rq, response& rs)
       return respond_error (); // The diagnostics is already issued.
     }
 
-
     sc = r->status;
     rvs = move (r->values);
   }
@@ -628,14 +691,15 @@ handle (request& rq, response& rs)
   //
   if (dir_exists (dd))
   {
-    // Remove the directory if the client error is detected.
+    // Remove the directory if the client error is detected. Otherwise, save
+    // the result manifest, into the directory. Also stash the directory for
+    // troubleshooting in case of the server error.
+    //
     //
     if (sc >= 400 && sc < 500)
+    {
       rmdir_r (dd);
-
-    // Otherwise, save the result manifest, into the directory. Also stash the
-    // directory for troubleshooting in case of the server error.
-    //
+    }
     else
     {
       path rsf (dd / "result.manifest");
@@ -678,12 +742,21 @@ handle (request& rq, response& rs)
   if (options_->submit_email_specified () && simulate.empty ())
   try
   {
+    string subject ("new package submission " + archive_names[0].string ());
+
+    if (archive_names.size () != 1)
+      subject += " ...";
+
+    subject += " (";
+    subject += ref;
+    subject += ")";
+
     // Redirect the diagnostics to the web server error log.
     //
     sendmail sm (print_args,
                  2 /* stderr */,
                  options_->email (),
-                 "new package submission " + a.string () + " (" + ref + ')',
+                 subject,
                  {options_->submit_email ()});
 
     // Write the submission request manifest.

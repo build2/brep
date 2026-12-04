@@ -1194,16 +1194,20 @@ namespace brep
     //
     class submit
     {
-      // Package archive file name. Must be <input type="file"/>.
+      // Package archive files names. Must be <input type="file"/>.
       //
-      // Note that it can potentially be not just a name but a file path and
+      // Note that they can potentially be not just names but file paths and
       // in the client's form (e.g., Windows).
       //
-      string archive;
+      strings archive;
 
-      // Package archive file SHA256 checksum.
+      // Package archive files SHA256 checksums.
       //
-      string sha256sum;
+      // Note that the archive and sha256sum parameters counts should match.
+      // Each sha256sum parameter is a checksum of the archive, listed under
+      // the same order number.
+      //
+      strings sha256sum;
 
       // Submission simulation outcome.
       //

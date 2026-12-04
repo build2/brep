@@ -174,7 +174,9 @@ pkg_ctl="$prj_ctl/hello.git"
       %Author: User Name <user@example.org>%
       %Date: .+%
 
-          Add libhello/0.1.0 to 1/alpha/hello
+          Add hello 0.1.0 to 1/alpha/
+      %    %
+          libhello-0.1.0.tar.gz
       %    %
           : 1
           archive: libhello-0.1.0.tar.gz
@@ -241,10 +243,16 @@ pkg_ctl="$prj_ctl/hello.git"
     $clone_root_data
     $clone_root_tgt
 
-    $* --result-url 'https://example.com/' "file:///$~/tgt.git" $data_dir >>"EOO"
+    $* --result-url 'https://example.com' "file:///$~/tgt.git" $data_dir >>"EOO"
       : 1
       status: 200
-      message: package submission is queued: https://example.com/libhello/0.1.0
+      message:
+      \\
+      package submission is queued:
+      https://example.com/libhello/0.1.0
+
+      https://example.com/?advanced-search=&pr=hello&pv=0.1.0
+      \\
       reference: $checksum
       EOO
   }
@@ -606,10 +614,16 @@ pkg_ctl="$prj_ctl/hello.git"
       $clone_data
       $clone_root_tgt
 
-      $* --result-url 'https://example.com' "file:///$~/tgt.git" $data_dir >>"EOO"
+      $* --result-url 'https://example.com/' "file:///$~/tgt.git" $data_dir >>"EOO"
         : 1
         status: 200
-        message: package submission is queued: https://example.com/libhello/0.1.0
+        message:
+        \\
+        package submission is queued:
+        https://example.com/libhello/0.1.0
+
+        https://example.com/?advanced-search=&pr=hello&pv=0.1.0
+        \\
         reference: $checksum
         EOO
     }
@@ -736,7 +750,7 @@ pkg_ctl="$prj_ctl/hello.git"
     $* "$root_tgt_url" $~/ref $data_dir >>"EOO"
       : 1
       status: 401
-      message: package owner authentication failed
+      message: package owner authentication failed for libhello
       reference: $checksum
       EOO
   }
@@ -813,7 +827,7 @@ pkg_ctl="$prj_ctl/hello.git"
     $* "$root_tgt_url" $~/ref $data_dir >>"EOO"
       : 1
       status: 401
-      message: package owner authentication failed
+      message: package owner authentication failed for libhello
       reference: $checksum
       EOO
   }
@@ -883,7 +897,7 @@ pkg_ctl="$prj_ctl/hello.git"
     $* "file:///$~/tgt.git" $data_dir >>"EOO"
       : 1
       status: 401
-      message: package owner authentication failed
+      message: package owner authentication failed for libhello
       reference: $checksum
       EOO
   }
@@ -968,7 +982,7 @@ pkg_ctl="$prj_ctl/hello.git"
     $* "file:///$~/tgt.git" ref $data_dir >>"EOO"
       : 1
       status: 401
-      message: package owner authentication failed
+      message: package owner authentication failed for libhello
       reference: $checksum
       EOO
   }
@@ -1011,7 +1025,7 @@ pkg_ctl="$prj_ctl/hello.git"
     $* "file:///$~/tgt.git" $data_dir >>"EOO"
       : 1
       status: 401
-      message: package owner authentication failed
+      message: package owner authentication failed for libhello
       reference: $checksum
       EOO
   }
@@ -1033,7 +1047,7 @@ pkg_ctl="$prj_ctl/hello.git"
     $* "file:///$~/tgt.git" $data_dir >>"EOO"
       : 1
       status: 401
-      message: package publishing authorization failed
+      message: package publishing authorization failed for libhello
       reference: $checksum
       EOO
   }

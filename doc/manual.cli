@@ -20,15 +20,16 @@ interface. For the command line interface of \c{brep} utilities refer to the
 
 \h1#submit|Package Submission|
 
-The package submission functionality allows uploading of package archives as
-well as additional, repository-specific information via the HTTP \c{POST}
-method using the \c{multipart/form-data} content type. The implementation in
-\c{brep} only handles uploading as well as basic verification (checksum,
-duplicates) expecting the rest of the submission and publishing logic to be
-handled by a separate entity according to the repository policy. Such an
-entity can be notified by \c{brep} about a new submission as an invocation of
-the \i{handler program} (as part of the HTTP request) and/or via email. It
-could also be a separate process that monitors the upload data directory.
+The package submission functionality allows uploading of one or more package
+archives as well as additional, repository-specific information via the HTTP
+\c{POST} method using the \c{multipart/form-data} content type. The
+implementation in \c{brep} only handles uploading as well as basic
+verification (checksum, duplicates) expecting the rest of the submission and
+publishing logic to be handled by a separate entity according to the
+repository policy. Such an entity can be notified by \c{brep} about a new
+submission as an invocation of the \i{handler program} (as part of the HTTP
+request) and/or via email. It could also be a separate process that monitors
+the upload data directory.
 
 The submission request without any parameters is treated as the submission
 form request. If \c{submit-form} is configured, then such a form is generated
@@ -43,21 +44,27 @@ For each submission request \c{brep} performs the following steps.
 
 The submission form-data payload size must not exceed \c{submit-max-size}.|
 
-\li|Verify the required \c{archive} and \c{sha256sum} parameters are present.
+\li|Verify the required \c{archive} and \c{sha256sum} parameters are present
+and their counts match.
 
-The \c{archive} parameter must be the package archive upload while
-\c{sha256sum} must be its 64 characters SHA256 checksum calculated in the
-binary mode.|
+Each \c{archive} parameter must be a package archive upload while
+\c{sha256sum}, specified under the same order number, must be its 64
+characters SHA256 checksum calculated in the binary mode.|
 
 \li|Verify other parameters are valid manifest name/value pairs.
 
 The value can only contain UTF-8 encoded Unicode graphic characters as well as
 tab (\c{\\t}), carriage return (\c{\\r}), and line feed (\c{\\n}).|
 
+\li|Calculate the submission checksum.
+
+The submission checksum is a 64 characters SHA256 checksum calculated over the
+ordered list of \c{sha256sum} parameters.|
+
 \li|Check for a duplicate submission.
 
 Each submission is saved as a subdirectory in the \c{submit-data} directory
-with a 12-character abbreviated checksum as its name.|
+with a 12-character abbreviated submission checksum as its name.|
 
 \li|Save the package archive into a temporary directory and verify its
 checksum.
@@ -74,8 +81,9 @@ temporary subdirectory next to the archive.|
 \li|Make the temporary submission directory permanent.
 
 Move/rename the temporary submission subdirectory to \c{submit-data} as an
-atomic operation using the 12-character abbreviated checksum as its new
-name. If such a directory already exist, then this is a duplicate submission.|
+atomic operation using the 12-character abbreviated submission checksum as its
+new name. If such a directory already exist, then this is a duplicate
+submission.|
 
 \li|Invoke the submission handler program.
 
@@ -116,7 +124,7 @@ manifest is implied:
 \
 status: 200
 message: package submission is queued
-reference: <abbrev-checksum>
+reference: <abbrev-submission-checksum>
 \
 
 |
@@ -145,7 +153,7 @@ the package, notifying the submitter, etc). Note that the package submission
 email (\c{submit-email}) is not sent for simulated submissions.
 
 Pre-defined simulation outcome values are \c{internal-error-text},
-\c{internal-error-html}, \c{duplicate-archive}, and \c{success}. The
+\c{internal-error-html}, \c{duplicate-submission}, and \c{success}. The
 simulation outcome is included into the submission request manifest and the
 handler program must at least handle \c{success} but may recognize additional
 outcomes.
@@ -176,7 +184,7 @@ The submission result manifest starts with the below values and in that order
 optionally followed by additional values if returned by the handler program.
 If the submission is successful, then the \c{reference} value must be present
 and contain a string that can be used to identify this submission (for
-example, the abbreviated checksum).
+example, the abbreviated submission checksum).
 
 \
 status: <http-code>

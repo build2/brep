@@ -68,7 +68,7 @@ clone_root_rep = [cmdline] cp --no-cleanup -r $root_rep ./ &pkg-1/*** &?pkg.lock
     $* $~/pkg $~/$data_dir >>"EOO"
       : 1
       status: 200
-      message: package is published: libhello/0.1.0
+      message: package submission is published: libhello/0.1.0
       reference: $checksum
       EOO
 
@@ -90,7 +90,7 @@ clone_root_rep = [cmdline] cp --no-cleanup -r $root_rep ./ &pkg-1/*** &?pkg.lock
     $* $~/pkg $~/$data_dir &!pkg-1/*** &pkg-*/*** >>"EOO"
       : 1
       status: 200
-      message: package is published: libhello/0.1.0
+      message: package submission is published: libhello/0.1.0
       reference: $checksum
       EOO
 
@@ -124,7 +124,7 @@ clone_root_rep = [cmdline] cp --no-cleanup -r $root_rep ./ &pkg-1/*** &?pkg.lock
     $* $~/pkg $~/$data_dir >>"EOO"
       : 1
       status: 200
-      message: package is published: libhello/0.1.0+1
+      message: package submission is published: libhello/0.1.0+1
       reference: $checksum
       EOO
 
@@ -152,12 +152,18 @@ clone_root_rep = [cmdline] cp --no-cleanup -r $root_rep ./ &pkg-1/*** &?pkg.lock
     $clone_root_rep
     ln -s pkg-1 pkg
 
-    test.options += --result-url 'https://example.com/'
+    test.options += --result-url 'https://example.com'
 
     $* $~/pkg $~/$data_dir &!pkg-1/*** &pkg-*/*** >>"EOO"
       : 1
       status: 200
-      message: package is published: https://example.com/libhello/0.1.0
+      message:
+      \\
+      package submission is published:
+      https://example.com/libhello/0.1.0
+
+      https://example.com/?advanced-search=&pr=hello&pv=0.1.0
+      \\
       reference: $checksum
       EOO
   }

@@ -5,11 +5,14 @@
 
 # Package submission handler with git repository storage.
 #
-# The overall idea behind this handler is to add the package archive into a
+# The overall idea behind this handler is to add the package archives into a
 # git repository. Another entity (for example, a human or a script) can then
 # pull this change and do something about it (for example, review it and/or
 # add it to an archive-based repository). In other words, git is used as a
 # kind of transport that is easy enough to access for both humans and scripts.
+#
+# For multiple package archives the handler verifies that all the packages
+# have the same version and belong to the same project.
 #
 # The handler also implements the project/package name ownership verification
 # by performing the submitter authentication/authorization based on the
@@ -21,7 +24,7 @@
 # second is called "reference". The reference repository access is read-only
 # and it is only consulted for duplicate package suppression and name
 # ownership verification. The dual repository mode is normally used to
-# implement a two-stage queue/public setup where the package is first queued
+# implement a two-stage queue/public setup where the packages are first queued
 # for review and/or testing and then moved (for example, by a moderator) to a
 # public repository.
 #
@@ -144,7 +147,7 @@
 #
 #   <pkg>-<ver>.tar.gz   saved by brep (could be other archives in the future)
 #   request.manifest     created by brep
-#   package.manifest     extracted by the handler
+#   <pkg>-<ver>.manifest extracted by the handler
 #   target/              cloned by the handler
 #   control/             cloned by the handler
 #   result.manifest      saved by brep
@@ -163,9 +166,25 @@
 #
 # --result-url <url>
 #
-#   Result URL base for the response. If specified, the handler will append
-#   the <package>/<version> to this value and include the resulting URL in the
-#   response message.
+#   Result URL base for the response. If specified, for each submitted package
+#   the handler will append the '<package>/<version>' string to this value and
+#   include the resulting URLs in the response message. It will also add the
+#   '?advanced-search=&pr=<project>&pv=<version>' string to this value and
+#   include the resulting URL either. For example:
+#
+#   https://queue.cppget.org/odb/2.6.0+1
+#   https://queue.cppget.org/libodb/2.6.0+1
+#   https://queue.cppget.org/libodb-pgsql/2.6.0+1
+#   ...
+#
+#   https://queue.cppget.org/?advanced-search=&pr=odb&pv=2.6.0+1
+#
+#   Note that '+' is the only package project and version character that
+#   potentially needs to be url-encoded, and only in the query part of the
+#   URL. The handler, however, doesn't encode it intentionally, expecting the
+#   WEB server to treat '+' character as is, rather than as an encoded space
+#   character, since the latter is not allowed in the project and version
+#   string representations.
 #
 usage="usage: $0 [<options>] <tgt-repo> [<ref-repo>] <dir>"
 
@@ -330,8 +349,8 @@ export BPKG_FETCH_CACHE=0
 #
 manifest_parser_start "$data_dir/request.manifest"
 
-archive=
-sha256sum=
+archives=()
+sha256sums=() # Note: parallel to the archives array.
 section=
 author_name=
 author_email=
@@ -340,24 +359,24 @@ simulate=
 
 while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
   case "$n" in
-    archive)      archive="$v"      ;;
-    sha256sum)    sha256sum="$v"    ;;
-    section)      section="$v"      ;;
-    author-name)  author_name="$v"  ;;
-    author-email) author_email="$v" ;;
-    control)      control="$v"      ;;
-    simulate)     simulate="$v"     ;;
+    archive)      archives+=("$v")   ;;
+    sha256sum)    sha256sums+=("$v") ;;
+    section)      section="$v"       ;;
+    author-name)  author_name="$v"   ;;
+    author-email) author_email="$v"  ;;
+    control)      control="$v"       ;;
+    simulate)     simulate="$v"      ;;
   esac
 done
 
 manifest_parser_finish
 
-if [ -z "$archive" ]; then
-  error "archive manifest value expected"
+if [ "${#archives[@]}" -eq 0 ]; then
+  error "archive manifest values expected"
 fi
 
-if [ -z "$sha256sum" ]; then
-  error "sha256sum manifest value expected"
+if [ "${#sha256sums[@]}" -ne "${#archives[@]}" ]; then
+  error "archive and sha256sum parameters counts mismatch"
 fi
 
 if [ -n "$simulate" -a "$simulate" != "success" ]; then
@@ -374,45 +393,83 @@ if [ -z "$author_email" -a -n "$author_name" ]; then
   exit_with_manifest 400 "author-email manifest value expected"
 fi
 
-# Note: checking for section, author-*, and control later.
-
-m="$data_dir/package.manifest"
-extract_package_manifest "$data_dir/$archive" "$m"
-
-# Parse the package manifest and obtain the package name and version.
+# Collect the package names, versions, and projects from the package
+# manifests, extracted from the submitted archives. Verify that all the
+# packages have the same version and belong to the same project.
 #
-manifest_parser_start "$m"
-
-name=
+# Note: checking for section, author-*, and control later.
+#
+names=() # Note: parallel to the archives array.
 version=
 project=
 
-while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
-  case "$n" in
-    name)    name="$v"    ;;
-    version) version="$v" ;;
-    project) project="$v" ;;
-  esac
+m="$data_dir/package.manifest"
+for a in "${archives[@]}"; do
+  extract_package_manifest "$data_dir/$a" "$m"
+
+  manifest_parser_start "$m"
+
+  nm=
+  vr=
+  pr=
+
+  while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
+    case "$n" in
+      name)    nm="$v" ;;
+      version) vr="$v" ;;
+      project) pr="$v" ;;
+    esac
+  done
+
+  manifest_parser_finish
+
+  if [ -z "$nm" ]; then
+    error "name manifest value expected for $a"
+  fi
+
+  if [ -z "$vr" ]; then
+    error "version manifest value expected for $a"
+  fi
+
+  if [ -z "$pr" ]; then
+    pr="$nm"
+  fi
+
+  run mv "$m" "$data_dir/$nm-$vr.manifest"
+
+  if [ -z "$version" ]; then
+    version="$vr"
+    project="$pr"
+  else
+    if [ "$vr" != "$version" ]; then
+      exit_with_manifest 400 "different package versions: $nm/$vr and ${names[0]}/$version"
+    fi
+    if [ "$pr" != "$project" ]; then
+      exit_with_manifest 400 "packages $nm and ${names[0]} belong to different projects $pr and $project"
+    fi
+  fi
+
+  names+=("$nm")
 done
 
-manifest_parser_finish
-
-if [ -z "$name" ]; then
-  error "name manifest value expected"
-fi
-
-if [ -z "$version" ]; then
-  error "version manifest value expected"
-fi
-
-if [ -z "$project" ]; then
-  project="$name"
-fi
-
 if [ -n "$result_url" ]; then
-  message_suffix=": $result_url/$name/$version"
+
+  message_suffix=
+  for name in "${names[@]}"; do
+    message_suffix="$message_suffix"$'\n'"${result_url}/$name/$version"
+  done
+
+  message_suffix="$message_suffix"$'\n\n'"${result_url}/?advanced-search=&pr=$project&pv=$version"
+
+elif [ "${#names[@]}" -ne 1 ]; then
+
+  message_suffix=
+  for name in "${names[@]}"; do
+    message_suffix="$message_suffix"$'\n'"$name/$version"
+  done
+
 else
-  message_suffix=": $name/$version"
+  message_suffix=" ${names[0]}/$version"
 fi
 
 # Exit with the 'submission is queued' result manifest if simulating.
@@ -423,8 +480,8 @@ fi
 if [ -n "$simulate" ]; then
   run rm -r -f "$data_dir"
 
-  trace "package submission is simulated$message_suffix"
-  exit_with_manifest 200 "package submission is queued$message_suffix"
+  trace "package submission is simulated:$message_suffix"
+  exit_with_manifest 200 "package submission is queued:$message_suffix"
 fi
 
 function git_add () # <repo-dir> <path>...
@@ -440,9 +497,9 @@ function git_add () # <repo-dir> <path>...
 # notes for details) or because concurrent submissions. We may want to make it
 # configurable in the future.
 #
-pkg_added=
+pkgs_added=
 
-for i in {1..11}; do
+for ((rt=0; rt != 11; ++rt)); do
 
   # Clone the target repository.
   #
@@ -452,11 +509,18 @@ for i in {1..11}; do
   run git "${git_http_timeout[@]}" clone $gqo $gvo --single-branch --depth 1 \
 "$tgt_repo" "$tgt_dir" >&2
 
-  check_package_duplicate "$name" "$version" "$tgt_dir"
-
-  # Check for duplicates and try to authenticate the package ownership using
-  # information in the reference repository, if specified.
+  # Check for the packages duplicates in the target repository.
   #
+  for name in "${names[@]}"; do
+    check_package_duplicate "$name" "$version" "$tgt_dir"
+  done
+
+  # Check for duplicates and try to authenticate the packages ownership using
+  # information in the reference repository, if specified. Collect the
+  # packages authentication results.
+  #
+  auths=() # Note: parallel to the names array.
+
   if [ -n "$ref_repo" ]; then
 
     remote_url=$(git -C "$ref_repo" config --get remote.origin.url)
@@ -481,197 +545,250 @@ for i in {1..11}; do
     check_connectivity "$remote_url" "$git_timeout" true
     run git "${git_http_timeout[@]}" -C "$ref_repo" pull $gqo $gvo >&2
 
-    # Check the package duplicate.
+    # Iterate over the submitted packages and for each of them check the
+    # package duplicate and try to authenticate the project/package ownership.
     #
-    check_package_duplicate "$name" "$version" "$ref_repo"
-
-    # Authenticate the project ownership.
+    # Authenticate the project ownership once, for the first package, and use
+    # the result for the remaining ones.
     #
-    auth="$(auth_project "$project" "$control" "$ref_repo")"
+    project_auth=
 
-    # Try to authenticate the package ownership if the project ownership was
-    # authenticated successfully.
-    #
-    if [ "$auth" == "project" ]; then
-      a="$(auth_package "$project" "$name" "$control" "$ref_repo")"
+    for name in "${names[@]}"; do
 
-      # If the package is unknown to this project, we will try to authenticate
-      # the package name with the target repository later and so we keep the
-      # 'project' auth state.
+      # Check the package duplicate.
       #
-      if [ "$a" != "unknown" ]; then
-        auth="$a"
+      check_package_duplicate "$name" "$version" "$ref_repo"
+
+      # Try to authenticate the project ownership.
+      #
+      if [ -z "$project_auth" ]; then
+        project_auth="$(auth_project "$project" "$control" "$ref_repo")"
       fi
-    fi
 
-    trace "reference auth: $auth"
+      auth="$project_auth"
 
-    if [ "${auth:0:1}" == ":" ]; then # Authentication error?
-      echo "$auth"
-      exit 0
-    fi
+      # Try to authenticate the package ownership if the project ownership was
+      # authenticated successfully.
+      #
+      if [ "$auth" == "project" ]; then
+        a="$(auth_package "$project" "$name" "$control" "$ref_repo")"
 
-    # If the package is not present in the specified project then we need to
-    # make sure it is also not present in any other project.
-    #
-    if [ "$auth" == "project" -o "$auth" == "unknown" ]; then
-      auth_package_unknown "$name" "$ref_repo"
-    fi
+        # If the package is unknown to this project, we will try to
+        # authenticate the package name with the target repository later and
+        # so we keep the 'project' auth state.
+        #
+        if [ "$a" != "unknown" ]; then
+          auth="$a"
+        fi
+      fi
+
+      trace "$name reference auth: $auth"
+
+      if [ "${auth:0:1}" == ":" ]; then # Authentication error?
+        echo "$auth"
+        exit 0
+      fi
+
+      # If the package is not present in the specified project then we need to
+      # make sure it is also not present in any other project.
+      #
+      if [ "$auth" == "project" -o "$auth" == "unknown" ]; then
+        auth_package_unknown "$name" "$ref_repo"
+      fi
+
+      auths+=("$auth")
+    done
 
     trace "+ exec {fd}<&-"
     exec {fd}<&- # Close the file descriptor and unlock the repository.
   else
-    auth="disabled"
+    for ((i=0; i != "${#names[@]}"; ++i)); do
+      auths+=("disabled")
+    done
   fi
 
-  ref_auth="$auth"
-
-  # Now try to authenticate the package ownership using information in the
-  # target repository unless already authenticated with reference.
+  # Now try to authenticate the packages ownership using information in the
+  # target repository unless already authenticated with reference. After a
+  # package ownership is authenticated, check if the package submission is
+  # authorized.
   #
-  if [ "$auth" != "package" ]; then
-
-    # Don't authenticate the project ownership if this is already done with
-    # the reference repository.
-    #
-    if [ "$auth" != "project" ]; then
-      auth="$(auth_project "$project" "$control" "$tgt_dir")"
-    fi
-
-    # Try to authenticate the package ownership if the project ownership was
-    # authenticated successfully.
-    #
-    if [ "$auth" == "project" ]; then
-      auth="$(auth_package "$project" "$name" "$control" "$tgt_dir")"
-    fi
-
-    trace "target auth: $auth"
-
-    if [ "${auth:0:1}" == ":" ]; then # Authentication error?
-      echo "$auth"
-      exit 0
-    fi
-  fi
-
-  trace "resulting auth: $auth"
-
-  # Sanity check the auth variable value.
+  # Authenticate the project ownership once, for the first package, and use
+  # the result for the remaining ones.
   #
-  case "$auth" in
-    package)  ;;
-    unknown)  ;;
-    disabled) ;;
+  project_auth=
 
-    *) error "unexpected resulting auth '$auth'";;
-  esac
-
-  # Establish ownership of the package name unless already done.
+  # Clone the project build2-control branch on the first package
+  # authorization.
   #
-  if [ "$auth" == "unknown" ]; then
+  ctl_dir=
 
-    # Check that the necessary request manifest values are specified.
-    #
-    if [ -z "$author_name" ]; then
-      exit_with_manifest 400 "author-name manifest value expected"
-    fi
+  for ((i=0; i != "${#names[@]}"; ++i)); do
+    name="${names[$i]}"
+    auth="${auths[$i]}"
+    sha256sum="${sha256sums[$i]}"
 
-    # Check that the package doesn't belong yet to some other project.
-    #
-    auth_package_unknown "$name" "$tgt_dir"
+    ref_auth="$auth"
 
-    # First the project name.
-    #
-    # Note that owners_dir() shouldn't return an empty string at this stage.
-    #
-    d="$(owners_dir "$tgt_dir")/$project"
-
-    # Establish ownership of the project name unless already done. Note that
-    # it can only be owned by the submitter at this stage.
-    #
-    prj_man="$d/project-owner.manifest"
-
-    if [ ! -f "$prj_man" -a "$ref_auth" != "project" ]; then
-      run mkdir -p "$d" # Also creates the owners directory if not exist.
-
-      ctl="$(repository_base "$control")"
-
-      create_owner_manifest \
-        "$project" "$author_name" "$author_email" "$ctl" "$prj_man"
-
-      # Add the project owners manifest file to git repository using the path
-      # relative to the repository directory.
-      #
-      git_add "$tgt_dir" "${prj_man#$tgt_dir/}"
-    fi
-
-    # Now the package name.
-    #
-    d="$d/$name"
-    run mkdir -p "$d" # Also creates the project directory if not exist.
-
-    pkg_man="$d/package-owner.manifest"
-
-    create_owner_manifest \
-      "$name" "$author_name" "$author_email" "$control" "$pkg_man"
-
-    # Add the package owners manifest file using path relative to the
-    # repository directory.
-    #
-    git_add "$tgt_dir" "${pkg_man#$tgt_dir/}"
-
-    auth="package"
-  fi
-
-  # Respond with the 'unauthorized' manifest if we failed to authenticate the
-  # submitter as the package owner, unless both the reference and target
-  # repositories have the ownership authentication disabled. In the latter
-  # case no authorization is required.
-  #
-  if [ "$auth" != "disabled" -o "$ref_auth" != "disabled" ]; then
-
-    # Respond with the 'unauthorized' manifest if not the package owner.
-    #
     if [ "$auth" != "package" ]; then
-      if [ "$auth" == "project" -o "$ref_auth" == "project" ]; then
-        exit_with_manifest 401 "package owner authentication failed"
-      else
-        exit_with_manifest 401 "project owner authentication failed"
+
+      # Don't authenticate the project ownership if this is already done with
+      # the reference repository.
+      #
+      if [ "$auth" != "project" ]; then
+
+        if [ -z "$project_auth" ]; then
+          project_auth="$(auth_project "$project" "$control" "$tgt_dir")"
+        fi
+
+        auth="$project_auth"
+      fi
+
+      # Try to authenticate the package ownership if the project ownership was
+      # authenticated successfully.
+      #
+      if [ "$auth" == "project" ]; then
+        auth="$(auth_package "$project" "$name" "$control" "$tgt_dir")"
+      fi
+
+      trace "$name target auth: $auth"
+
+      if [ "${auth:0:1}" == ":" ]; then # Authentication error?
+        echo "$auth"
+        exit 0
       fi
     fi
 
-    # Authorize the submission.
+    trace "$name resulting auth: $auth"
+
+    # Sanity check the auth variable value.
     #
-    ctl_dir="$data_dir/control"
+    case "$auth" in
+      package)  ;;
+      unknown)  ;;
+      disabled) ;;
 
-    check_connectivity "$control" "$git_timeout" ""
+      *) error "unexpected resulting $name auth '$auth'";;
+    esac
 
-    cmd=(git "${git_http_timeout[@]}" clone $gqo $gvo --depth 1 \
+    # Establish ownership of the package name unless already done.
+    #
+    if [ "$auth" == "unknown" ]; then
+
+      # Check that the necessary request manifest values are specified.
+      #
+      if [ -z "$author_name" ]; then
+        exit_with_manifest 400 "author-name manifest value expected"
+      fi
+
+      # Check that the package doesn't belong yet to some other project.
+      #
+      auth_package_unknown "$name" "$tgt_dir"
+
+      # First the project name.
+      #
+      # Note that owners_dir() shouldn't return an empty string at this stage.
+      #
+      d="$(owners_dir "$tgt_dir")/$project"
+
+      # Establish ownership of the project name unless already done. Note that
+      # it can only be owned by the submitter at this stage.
+      #
+      # Note that the project ownership manifest will be created once, for the
+      # first submitted package, and skipped as existing for the remaining
+      # ones.
+      #
+      prj_man="$d/project-owner.manifest"
+
+      if [ ! -f "$prj_man" -a "$ref_auth" != "project" ]; then
+        run mkdir -p "$d" # Also creates the owners directory if not exist.
+
+        ctl="$(repository_base "$control")"
+
+        create_owner_manifest \
+          "$project" "$author_name" "$author_email" "$ctl" "$prj_man"
+
+        # Add the project owners manifest file to git repository using the
+        # path relative to the repository directory.
+        #
+        git_add "$tgt_dir" "${prj_man#$tgt_dir/}"
+      fi
+
+      # Now the package name.
+      #
+      d="$d/$name"
+      run mkdir -p "$d" # Also creates the project directory if not exist.
+
+      pkg_man="$d/package-owner.manifest"
+
+      create_owner_manifest \
+        "$name" "$author_name" "$author_email" "$control" "$pkg_man"
+
+      # Add the package owners manifest file using path relative to the
+      # repository directory.
+      #
+      git_add "$tgt_dir" "${pkg_man#$tgt_dir/}"
+
+      auth="package"
+    fi
+
+    # Respond with the 'unauthorized' manifest if we failed to authenticate
+    # the submitter as the package owner, unless both the reference and target
+    # repositories have the ownership authentication disabled. In the latter
+    # case no authorization is required.
+    #
+    if [ "$auth" != "disabled" -o "$ref_auth" != "disabled" ]; then
+
+      # Respond with the 'unauthorized' manifest if not the package owner.
+      #
+      # Note that this may, in particular, happen when the package reference
+      # auth is project and the authentication is disabled for the target
+      # repository.
+      #
+      if [ "$auth" != "package" ]; then
+        if [ "$auth" == "project" -o "$ref_auth" == "project" ]; then
+          exit_with_manifest 401 "package owner authentication failed for $name"
+        else
+          exit_with_manifest 401 "project owner authentication failed"
+        fi
+      fi
+
+      # Authorize the package submission.
+      #
+      if [ -z "$ctl_dir" ]; then
+        ctl_dir="$data_dir/control"
+
+        check_connectivity "$control" "$git_timeout" ""
+
+        cmd=(git "${git_http_timeout[@]}" clone $gqo $gvo --depth 1 \
 --single-branch --branch "build2-control" "$control" "$ctl_dir")
 
-    trace_cmd "${cmd[@]}"
+        trace_cmd "${cmd[@]}"
 
-    # Let's add the git-clone error message to the response, turning it into
-    # an info. This way the user may potentially see the following
-    # bdep-publish diagnostics:
-    #
-    # error: failed to git-clone build2-control branch of https://example.com/foo/bar
-    #   info: Could not find remote branch build2-control to clone.
-    #   info: Remote branch build2-control not found in upstream origin
-    #   info: reference: 8589b4484f36
-    #
-    if ! e="$("${cmd[@]}" 2>&1)"; then
-      e="$(sed -E -e 's/^(error|fatal|warning):/  info:/' <<<"$e")"
-      e="failed to git-clone build2-control branch of $control"$'\n'"$e"
-      exit_with_manifest 422 "$e"
-    fi
+        # Let's add the git-clone error message to the response, turning it
+        # into an info. This way the user may potentially see the following
+        # bdep-publish diagnostics:
+        #
+        # error: failed to git-clone build2-control branch of https://example.com/foo/bar
+        #   info: Could not find remote branch build2-control to clone.
+        #   info: Remote branch build2-control not found in upstream origin
+        #   info: reference: 8589b4484f36
+        #
+        if ! e="$("${cmd[@]}" 2>&1)"; then
+          e="$(sed -E -e 's/^(error|fatal|warning):/  info:/' <<<"$e")"
+          e="failed to git-clone build2-control branch of $control"$'\n'"$e"
+          exit_with_manifest 422 "$e"
+        fi
+      fi
 
-    if [ ! -f "$ctl_dir/submit/${sha256sum:0:16}" ]; then
-      exit_with_manifest 401 "package publishing authorization failed"
+      if [ ! -f "$ctl_dir/submit/${sha256sum:0:16}" ]; then
+        exit_with_manifest 401 "package publishing authorization failed for $name"
+      fi
     fi
-  fi
+  done
 
   # Remove the package version revision archives that may exist in the section
-  # directory of the target repository.
+  # directory of the target repository and add the submitted archives to this
+  # repository.
   #
   # Note that it could be desirable to keep multiple revisions in different
   # sections. However, we need to remove a package revision that may
@@ -683,26 +800,42 @@ for i in {1..11}; do
     exit_with_manifest 400 "unrecognized section '$section'"
   fi
 
-  run pkg_find_archives "$name" "$version*" "$tgt_dir/$s" | readarray -t arcs
+  # While at it, craft the newline separated package archive list for the
+  # commit message.
+  #
+  pkg_arcs=
 
-  for f in "${arcs[@]}"; do
-    run git -C "$tgt_dir" rm $gqo "${f#$tgt_dir/}" >&2
+  for ((i=0; i != "${#names[@]}"; ++i)); do
+    name="${names[$i]}"
+    archive="${archives[$i]}"
+
+    # Remove package version revision archives.
+    #
+    run pkg_find_archives "$name" "$version*" "$tgt_dir/$s" | readarray -t arcs
+
+    for f in "${arcs[@]}"; do
+      run git -C "$tgt_dir" rm $gqo "${f#$tgt_dir/}" >&2
+    done
+
+    # Add the package archive to the target repository.
+    #
+    # Copy the archive rather than move it since we may need it for a re-try.
+    # Make sure the project directory exists before we copy the archive into
+    # it. Note that it was removed by git-rm if it became empty.
+    #
+    d="$tgt_dir/$s/$project"
+    run mkdir -p "$d"        # Create all the parent directories as well.
+
+    a="$d/$archive"
+    run cp "$data_dir/$archive" "$a"
+
+    git_add "$tgt_dir" "${a#$tgt_dir/}"
+
+    pkg_arcs="$pkg_arcs$archive"$'\n'
   done
 
-  # Finally, add the package archive to the target repository.
+  # Commit the added archives.
   #
-  # Copy the archive rather than move it since we may need it for a re-try.
-  # Make sure the project directory exists before we copy the archive into it.
-  # Note that it was removed by git-rm if it became empty.
-  #
-  d="$tgt_dir/$s/$project"
-  run mkdir -p "$d"        # Create all the parent directories as well.
-
-  a="$d/$archive"
-  run cp "$data_dir/$archive" "$a"
-
-  git_add "$tgt_dir" "${a#$tgt_dir/}"
-
   author=()
   if [ -n "$author_name" ]; then
     author=(--author="$author_name <$author_email>")
@@ -710,26 +843,33 @@ for i in {1..11}; do
 
   run git -c "user.name=$committer_name" -c "user.email=$committer_email" \
 -C "$tgt_dir" commit "${author[@]}" $gqo $gvo -F - <<EOF >&2
-Add $name/$version to $s/$project
+Add $project $version to $s/
+
+$pkg_arcs
 
 $(cat "$data_dir/request.manifest")
 EOF
 
+  # Finally, try to push the target modifications. If this succeeds then we
+  # are done. Otherwise, drop the target worktree directories and re-try the
+  # whole authentication/authorization procedure, unless we are out of
+  # attempts.
+  #
   check_connectivity "$tgt_repo" "$git_timeout" true
 
-  # Try to push the target modifications. If this succeeds then we are done.
-  # Otherwise, drop the target directory and re-try the whole
-  # authentication/authorization procedure, unless we are out of attempts.
-  #
   if run_silent git "${git_http_timeout[@]}" -C "$tgt_dir" push >&2; then
-    pkg_added=true
+    pkgs_added=true
     break
   else
-    run rm -r -f "$tgt_dir" "$ctl_dir"
+    run rm -r -f "$tgt_dir"
+
+    if [ -n "$ctl_dir" ]; then
+      run rm -r -f "$ctl_dir"
+    fi
   fi
 done
 
-if [ ! "$pkg_added" ]; then
+if [ ! "$pkgs_added" ]; then
   exit_with_manifest 503 "submission service temporarily unavailable"
 fi
 
@@ -737,5 +877,5 @@ fi
 #
 run rm -r -f "$data_dir"
 
-trace "package submission is queued$message_suffix"
-exit_with_manifest 200 "package submission is queued$message_suffix"
+trace "package submission is queued:$message_suffix"
+exit_with_manifest 200 "package submission is queued:$message_suffix"

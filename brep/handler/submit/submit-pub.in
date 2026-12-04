@@ -5,12 +5,15 @@
 
 # Package submission handler with direct repository publishing.
 #
-# The overall idea behind this handler is to directly add the package to a
+# The overall idea behind this handler is to directly add the packages to a
 # private/trusted (unsigned) pkg repository with a simple structure (no
 # sections). Upon successful execution of this handler no additional steps are
 # required.
 #
 # Specifically, the handler performs the following steps:
+#
+# - For multiple package archives verify that all the packages have the same
+#   version and belong to the same project.
 #
 # - Lock the repository directory for the duration of the package submission.
 #
@@ -20,7 +23,7 @@
 #
 # - Remove any package revisions, if present.
 #
-# - Validate and add the package archive to the new repository (with project
+# - Validate and add the package archives to the new repository (with project
 #   subdirectory).
 #
 # - Re-generate the new repository without signing.
@@ -47,7 +50,7 @@
 #
 #   <pkg>-<ver>.tar.gz   saved by brep (could be other archives in the future)
 #   request.manifest     created by brep
-#   package.manifest     extracted by the handler
+#   <pkg>-<ver>.manifest extracted by the handler
 #   loadtab              created by the handler
 #   result.manifest      saved by brep
 #
@@ -70,9 +73,25 @@
 #
 # --result-url <url>
 #
-#   Result URL base for the response. If specified, the handler appends the
-#   <package>/<version> to this value and includes the resulting URL in the
-#   response message.
+#   Result URL base for the response. If specified, for each submitted package
+#   the handler will append the '<package>/<version>' string to this value and
+#   include the resulting URLs in the response message. It will also add the
+#   '?advanced-search=&pr=<project>&pv=<version>' string to this value and
+#   include the resulting URL either. For example:
+#
+#   https://queue.cppget.org/odb/2.6.0+1
+#   https://queue.cppget.org/libodb/2.6.0+1
+#   https://queue.cppget.org/libodb-pgsql/2.6.0+1
+#   ...
+#
+#   https://queue.cppget.org/?advanced-search=&pr=odb&pv=2.6.0+1
+#
+#   Note that '+' is the only package project and version character that
+#   potentially needs to be url-encoded, and only in the query part of the
+#   URL. The handler, however, doesn't encode it intentionally, expecting the
+#   WEB server to treat '+' character as is, rather than as an encoded space
+#   character, since the latter is not allowed in the project and version
+#   string representations.
 #
 usage="usage: $0 [<options>] [<loader-path> <loader-options>] <repo> <dir>"
 
@@ -201,72 +220,89 @@ export GIT_TERMINAL_PROMPT=0
 #
 export BPKG_FETCH_CACHE=0
 
-# Parse the submission request manifest and obtain the archive path as well as
-# the simulate value.
+# Parse the submission request manifest and obtain the archive paths as well
+# as the simulate value.
 #
 manifest_parser_start "$data_dir/request.manifest"
 
-archive=
+archives=()
 simulate=
 
 while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
   case "$n" in
-    archive)  archive="$v"  ;;
-    simulate) simulate="$v" ;;
+    archive)  archives+=("$v") ;;
+    simulate) simulate="$v"    ;;
   esac
 done
 
 manifest_parser_finish
 
-if [ -z "$archive" ]; then
-  error "archive manifest value expected"
+if [ "${#archives[@]}" -eq 0 ]; then
+  error "archive manifest values expected"
 fi
 
 if [ -n "$simulate" -a "$simulate" != "success" ]; then
   exit_with_manifest 400 "unrecognized simulation outcome '$simulate'"
 fi
 
-m="$data_dir/package.manifest"
-extract_package_manifest "$data_dir/$archive" "$m"
-
-# Parse the package manifest and obtain the package name, version, and
-# project.
+# Collect the package names, versions, and projects from the package
+# manifests, extracted from the submitted archives. Verify that all the
+# packages have the same version and belong to the same project.
 #
-manifest_parser_start "$m"
-
-name=
+names=() # Note: parallel to the archives array.
 version=
+revision=
 project=
 
-while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
-  case "$n" in
-    name)    name="$v"    ;;
-    version) version="$v" ;;
-    project) project="$v" ;;
-  esac
+m="$data_dir/package.manifest"
+for a in "${archives[@]}"; do
+  extract_package_manifest "$data_dir/$a" "$m"
+
+  manifest_parser_start "$m"
+
+  nm=
+  vr=
+  pr=
+
+  while IFS=: read -ru "$manifest_parser_ofd" -d '' n v; do
+    case "$n" in
+      name)    nm="$v" ;;
+      version) vr="$v" ;;
+      project) pr="$v" ;;
+    esac
+  done
+
+  manifest_parser_finish
+
+  if [ -z "$nm" ]; then
+    error "name manifest value expected for $a"
+  fi
+
+  if [ -z "$vr" ]; then
+    error "version manifest value expected for $a"
+  fi
+
+  if [ -z "$pr" ]; then
+    pr="$nm"
+  fi
+
+  run mv "$m" "$data_dir/$nm-$vr.manifest"
+
+  if [ -z "$version" ]; then
+    version="$vr"
+    revision="$(version_revision "$vr")"
+    project="$pr"
+  else
+    if [ "$vr" != "$version" ]; then
+      exit_with_manifest 400 "different package versions: $nm/$vr and ${names[0]}/$version"
+    fi
+    if [ "$pr" != "$project" ]; then
+      exit_with_manifest 400 "packages $nm and ${names[0]} belong to different projects $pr and $project"
+    fi
+  fi
+
+  names+=("$nm")
 done
-
-manifest_parser_finish
-
-if [ -z "$name" ]; then
-  error "name manifest value expected"
-fi
-
-if [ -z "$version" ]; then
-  error "version manifest value expected"
-fi
-
-if [ -z "$project" ]; then
-  project="$name"
-fi
-
-if [ -n "$result_url" ]; then
-  message_suffix=": $result_url/$name/$version"
-else
-  message_suffix=": $name/$version"
-fi
-
-revision="$(version_revision "$version")"
 
 # Open the reading file descriptor and lock the repository. Fail if unable to
 # lock before timeout.
@@ -306,25 +342,28 @@ function exit_trap ()
 
 trap exit_trap EXIT
 
-# Check for the package duplicate (in all projects).
+# Check for the package duplicates (in all projects).
 #
-# Use <name>-<version>.* without .tar.gz in case we want to support more
-# archive types later.
-#
-run pkg_find_archive "$name-$version.*" "$repo_old/1" | readarray -t p
+for name in "${names[@]}"; do
 
-if [ "${#p[@]}" -ne 0 ]; then
-  n="${p[1]}"
-  v="${p[2]}"
+  # Use <name>-<version>.* without .tar.gz in case we want to support more
+  # archive types later.
+  #
+  run pkg_find_archive "$name-$version.*" "$repo_old/1" | readarray -t p
 
-  trace "found: $n/$v in ${p[0]}"
+  if [ "${#p[@]}" -ne 0 ]; then
+    n="${p[1]}"
+    v="${p[2]}"
 
-  if [ "$n" == "$name" ]; then
-    exit_with_manifest 422 "duplicate submission"
-  else
-    exit_with_manifest 422 "submission conflicts with $n/$v"
+    trace "found: $n/$v in ${p[0]}"
+
+    if [ "$n" == "$name" ]; then
+      exit_with_manifest 422 "duplicate submission"
+    else
+      exit_with_manifest 422 "$name/$version submission conflicts with $n/$v"
+    fi
   fi
-fi
+done
 
 # Copy the current repository using hardlinks.
 #
@@ -345,29 +384,34 @@ run rsync -rtO --exclude 'packages.manifest' --link-dest="$repo_old" \
 # version. Respond with the 'newer revision is present' result manifest and
 # exit if that's the case.
 #
-run pkg_find_archives "$name" "$version*" "$repo_new/1" | readarray -t arcs
+for name in "${names[@]}"; do
 
-for f in "${arcs[@]}"; do
-  pkg_verify_archive "$f" | readarray -t p
+  run pkg_find_archives "$name" "$version*" "$repo_new/1" | readarray -t arcs
 
-  v="${p[1]}"
-  rv="$(version_revision "$v")"
+  for f in "${arcs[@]}"; do
+    pkg_verify_archive "$f" | readarray -t p
 
-  if [ "$rv" -gt "$revision" ]; then
-    exit_with_manifest 422 "newer revision $name/$v is present"
-  fi
+    v="${p[1]}"
+    rv="$(version_revision "$v")"
+
+    if [ "$rv" -gt "$revision" ]; then
+      exit_with_manifest 422 "newer revision $name/$v is present"
+    fi
+  done
+
+  for f in "${arcs[@]}"; do
+    run rm "$f"
+  done
 done
 
-for f in "${arcs[@]}"; do
-  run rm "$f"
-done
-
-# Copy the archive rather than moving it since we may need it for
+# Copy the archives rather than moving them since we may need them for
 # troubleshooting. Note: the data and repository directories can be on
 # different filesystems and so hardlinking could fail.
 #
-run mkdir -p "$repo_new/1/$project"
-run cp "$data_dir/$archive" "$repo_new/1/$project"
+for archive in "${archives[@]}"; do
+  run mkdir -p "$repo_new/1/$project"
+  run cp "$data_dir/$archive" "$repo_new/1/$project"
+done
 
 # Create the new repository.
 #
@@ -440,5 +484,25 @@ fi
 
 run rm -r "$data_dir"
 
-trace "package is $what$message_suffix"
-exit_with_manifest 200 "package is published$message_suffix"
+if [ -n "$result_url" ]; then
+
+  message_suffix=
+  for name in "${names[@]}"; do
+    message_suffix="$message_suffix"$'\n'"${result_url}/$name/$version"
+  done
+
+  message_suffix="$message_suffix"$'\n\n'"${result_url}/?advanced-search=&pr=$project&pv=$version"
+
+elif [ "${#names[@]}" -ne 1 ]; then
+
+  message_suffix=
+  for name in "${names[@]}"; do
+    message_suffix="$message_suffix"$'\n'"$name/$version"
+  done
+
+else
+  message_suffix=" ${names[0]}/$version"
+fi
+
+trace "package submission is $what:$message_suffix"
+exit_with_manifest 200 "package submission is published:$message_suffix"

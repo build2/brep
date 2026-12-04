@@ -162,6 +162,18 @@ handle (request& rq, response& rs)
     params = params::advanced_search (s,
                                       unknown_mode::fail,
                                       unknown_mode::fail);
+
+    // Similar to the build force handler, let's accept the non-url-encoded
+    // package name and version representations. Note that the parameters are
+    // already url-decoded by the web server, so we just restore the space
+    // character (that is otherwise forbidden in the name and version
+    // representations) to the plus character.
+    //
+    auto restore = [] (string& s) {replace (s.begin (), s.end (), ' ', '+');};
+
+    restore (params.version ());
+    restore (params.name ());
+    restore (params.project ());
   }
   catch (const cli::exception& e)
   {
