@@ -142,6 +142,20 @@ namespace brep
     gh_pull_request () = default;
   };
 
+  // The repository owner and event sender members of various webhook
+  // events (user, organization, or bot account).
+  //
+  struct gh_account
+  {
+    uint64_t id; // Note: unlike login, cannot be changed.
+    string login;
+
+    explicit
+    gh_account (json::parser&);
+
+    gh_account () = default;
+  };
+
   // The repository member of various webhook events.
   //
   struct gh_repository
@@ -149,6 +163,8 @@ namespace brep
     string node_id;
     string path; // Repository path (<org>/<repo>) under github.com.
     string clone_url;
+
+    gh_account owner;
 
     explicit
     gh_repository (json::parser&);
@@ -176,6 +192,7 @@ namespace brep
     gh_check_suite_ex check_suite;
     gh_repository repository;
     gh_installation installation;
+    gh_account sender;
 
     explicit
     gh_check_suite_event (json::parser&);
@@ -191,6 +208,7 @@ namespace brep
     gh_check_run_ex check_run;
     gh_repository repository;
     gh_installation installation;
+    gh_account sender;
 
     explicit
     gh_check_run_event (json::parser&);
@@ -213,6 +231,7 @@ namespace brep
 
     gh_repository repository;
     gh_installation installation;
+    gh_account sender;
 
     explicit
     gh_pull_request_event (json::parser&);
@@ -252,6 +271,7 @@ namespace brep
 
     gh_repository repository;
     gh_installation installation;
+    gh_account sender;
 
     // Note: not received from GitHub but set from the app-id webhook query
     // parameter instead.
@@ -334,6 +354,9 @@ namespace brep
 
   ostream&
   operator<< (ostream&, const gh_pull_request&);
+
+  ostream&
+  operator<< (ostream&, const gh_account&);
 
   ostream&
   operator<< (ostream&, const gh_repository&);
