@@ -2,6 +2,7 @@
 // license   : MIT; see accompanying LICENSE file
 
 include <map>;
+include <set>;
 
 include <libbutl/regex/regex.hxx>;
 
@@ -903,6 +904,31 @@ namespace brep
         "The name of the GitHub App with the specified GitHub App ID. Used to
          qualify the conclusion check run name for additional context where it
          is lacking in certain parts of the GitHub UI."
+      }
+
+      std::set<uint64_t> ci-github-account-allow
+      {
+        "<id>",
+        "GitHub account (user or organization) id whose repositories are
+         allowed to use the CI service. Repeat this option to allow multiple
+         accounts. If specified, then webhook requests for repositories of all
+         other accounts are rejected. If not specified, then all accounts are
+         allowed, except those denied with \cb{ci-github-account-deny}.
+
+         Note that accounts are specified by id rather than login since the
+         latter can be changed. To find out the id of an account, query
+         \cb{https://api.github.com/users/<login>}. The ids are also logged for
+         rejected requests."
+      }
+
+      std::set<uint64_t> ci-github-account-deny
+      {
+        "<id>",
+        "GitHub account id which is denied the use of the CI service. Requests
+         for this account's repositories are rejected as are requests triggered
+         by this account in other repositories (for example, by opening a pull
+         request). Repeat this option to deny multiple accounts. Takes
+         precedence over \cb{ci-github-account-allow}."
       }
 
       size_t ci-github-builds-aggregate-report = 0
