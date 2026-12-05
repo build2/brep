@@ -462,6 +462,41 @@ namespace brep
     return os;
   }
 
+  // gh_account
+  //
+  gh_account::
+  gh_account (json::parser& p)
+  {
+    p.next_expect (event::begin_object);
+
+    bool i (false), l (false);
+
+    // Skip unknown/uninteresting members.
+    //
+    while (p.next_expect (event::name, event::end_object))
+    {
+      auto c = [&p] (bool& v, const char* s)
+      {
+        return p.name () == s ? (v = true) : false;
+      };
+
+      if      (c (i, "id"))    id = p.next_expect_number<uint64_t> ();
+      else if (c (l, "login")) login = p.next_expect_string ();
+      else p.next_expect_value_skip ();
+    }
+
+    if (!i) missing_member (p, "gh_account", "id");
+    if (!l) missing_member (p, "gh_account", "login");
+  }
+
+  ostream&
+  operator<< (ostream& os, const gh_account& a)
+  {
+    os << "id: " << a.id << ", login: " << a.login;
+
+    return os;
+  }
+
   // gh_repository
   //
   gh_repository::
@@ -469,7 +504,7 @@ namespace brep
   {
     p.next_expect (event::begin_object);
 
-    bool ni (false), fn (false), cu (false);
+    bool ni (false), fn (false), cu (false), ow (false);
 
     // Skip unknown/uninteresting members.
     //
@@ -483,12 +518,14 @@ namespace brep
       if      (c (ni, "node_id"))        node_id = p.next_expect_string ();
       else if (c (fn, "full_name"))      path = p.next_expect_string ();
       else if (c (cu, "clone_url"))      clone_url = p.next_expect_string ();
+      else if (c (ow, "owner"))          owner = gh_account (p);
       else p.next_expect_value_skip ();
     }
 
     if (!ni) missing_member (p, "gh_repository", "node_id");
     if (!fn) missing_member (p, "gh_repository", "full_name");
     if (!cu) missing_member (p, "gh_repository", "clone_url");
+    if (!ow) missing_member (p, "gh_repository", "owner");
   }
 
   ostream&
@@ -496,7 +533,8 @@ namespace brep
   {
     os << "node_id: " << rep.node_id
        << ", path: " << rep.path
-       << ", clone_url: " << rep.clone_url;
+       << ", clone_url: " << rep.clone_url
+       << ", owner { " << rep.owner << " }";
 
     return os;
   }
@@ -541,7 +579,7 @@ namespace brep
   {
     p.next_expect (event::begin_object);
 
-    bool ac (false), cs (false), rp (false), in (false);
+    bool ac (false), cs (false), rp (false), in (false), sn (false);
 
     // Skip unknown/uninteresting members.
     //
@@ -556,6 +594,7 @@ namespace brep
       else if (c (cs, "check_suite"))  check_suite = gh_check_suite_ex (p);
       else if (c (rp, "repository"))   repository = gh_repository (p);
       else if (c (in, "installation")) installation = gh_installation (p);
+      else if (c (sn, "sender"))       sender = gh_account (p);
       else p.next_expect_value_skip ();
     }
 
@@ -563,6 +602,7 @@ namespace brep
     if (!cs) missing_member (p, "gh_check_suite_event", "check_suite");
     if (!rp) missing_member (p, "gh_check_suite_event", "repository");
     if (!in) missing_member (p, "gh_check_suite_event", "installation");
+    if (!sn) missing_member (p, "gh_check_suite_event", "sender");
   }
 
   ostream&
@@ -572,6 +612,7 @@ namespace brep
     os << ", check_suite { " << cs.check_suite << " }";
     os << ", repository { "  << cs.repository << " }";
     os << ", installation { " << cs.installation << " }";
+    os << ", sender { " << cs.sender << " }";
 
     return os;
   }
@@ -583,7 +624,7 @@ namespace brep
   {
     p.next_expect (event::begin_object);
 
-    bool ac (false), cs (false), rp (false), in (false);
+    bool ac (false), cs (false), rp (false), in (false), sn (false);
 
     // Skip unknown/uninteresting members.
     //
@@ -598,6 +639,7 @@ namespace brep
       else if (c (cs, "check_run"))    check_run = gh_check_run_ex (p);
       else if (c (rp, "repository"))   repository = gh_repository (p);
       else if (c (in, "installation")) installation = gh_installation (p);
+      else if (c (sn, "sender"))       sender = gh_account (p);
       else p.next_expect_value_skip ();
     }
 
@@ -605,6 +647,7 @@ namespace brep
     if (!cs) missing_member (p, "gh_check_run_event", "check_run");
     if (!rp) missing_member (p, "gh_check_run_event", "repository");
     if (!in) missing_member (p, "gh_check_run_event", "installation");
+    if (!sn) missing_member (p, "gh_check_run_event", "sender");
   }
 
   ostream&
@@ -614,6 +657,7 @@ namespace brep
     os << ", check_run { " << cr.check_run << " }";
     os << ", repository { "  << cr.repository << " }";
     os << ", installation { " << cr.installation << " }";
+    os << ", sender { " << cr.sender << " }";
 
     return os;
   }
@@ -625,7 +669,8 @@ namespace brep
   {
     p.next_expect (event::begin_object);
 
-    bool ac (false), pr (false), bf (false), rp (false), in (false);
+    bool ac (false), pr (false), bf (false);
+    bool rp (false), in (false), sn (false);
 
     // Skip unknown/uninteresting members.
     //
@@ -641,6 +686,7 @@ namespace brep
       else if (c (bf, "before"))       before = p.next_expect_string ();
       else if (c (rp, "repository"))   repository = gh_repository (p);
       else if (c (in, "installation")) installation = gh_installation (p);
+      else if (c (sn, "sender"))       sender = gh_account (p);
       else p.next_expect_value_skip ();
     }
 
@@ -648,6 +694,7 @@ namespace brep
     if (!pr) missing_member (p, "gh_pull_request_event", "pull_request");
     if (!rp) missing_member (p, "gh_pull_request_event", "repository");
     if (!in) missing_member (p, "gh_pull_request_event", "installation");
+    if (!sn) missing_member (p, "gh_pull_request_event", "sender");
   }
 
   ostream&
@@ -658,6 +705,7 @@ namespace brep
     os << ", before: " << (pr.before ? *pr.before : "null");
     os << ", repository { "  << pr.repository << " }";
     os << ", installation { " << pr.installation << " }";
+    os << ", sender { " << pr.sender << " }";
 
     return os;
   }
@@ -669,8 +717,8 @@ namespace brep
   {
     p.next_expect (event::begin_object);
 
-    bool rf (false), bf (false), af (false), fd (false), dl (false),
-      rp (false), in (false);
+    bool rf (false), bf (false), af (false), fd (false);
+    bool dl (false), rp (false), in (false), sn (false);
 
     // Skip unknown/uninteresting members.
     //
@@ -688,6 +736,7 @@ namespace brep
       else if (c (dl, "deleted"))      deleted = p.next_expect_boolean<bool> ();
       else if (c (rp, "repository"))   repository = gh_repository (p);
       else if (c (in, "installation")) installation = gh_installation (p);
+      else if (c (sn, "sender"))       sender = gh_account (p);
       else p.next_expect_value_skip ();
     }
 
@@ -698,6 +747,7 @@ namespace brep
     if (!dl) missing_member (p, "gh_push_event", "deleted");
     if (!rp) missing_member (p, "gh_push_event", "repository");
     if (!in) missing_member (p, "gh_push_event", "installation");
+    if (!sn) missing_member (p, "gh_push_event", "sender");
   }
 
   ostream&
@@ -709,7 +759,8 @@ namespace brep
        << ", forced: " << p.forced
        << ", deleted: " << p.deleted
        << ", repository { "  << p.repository << " }"
-       << ", installation { " << p.installation << " }";
+       << ", installation { " << p.installation << " }"
+       << ", sender { " << p.sender << " }";
 
     return os;
   }
