@@ -390,6 +390,14 @@ namespace brep
              << " does not match app-id query parameter " << app_id;
       }
 
+      // Reject requests for/from denied accounts (see authorize() for
+      // details). We do it for all actions, including those we ignore, and
+      // with 403 rather than 200 so that they show up as failed deliveries in
+      // the GitHub App settings.
+      //
+      if (!authorize (cs.repository, cs.sender))
+        throw invalid_request (403, "forbidden");
+
       if (cs.action == "requested")
       {
         // Branch pushes are handled in handle_branch_push() so ignore this
@@ -447,6 +455,9 @@ namespace brep
              << " does not match app-id query parameter " << app_id;
       }
 
+      if (!authorize (cr.repository, cr.sender))
+        throw invalid_request (403, "forbidden");
+
       if (cr.action == "rerequested")
       {
         // Someone manually requested to re-run a specific check run.
@@ -499,6 +510,9 @@ namespace brep
       // the payload and query match but here we have to assume it is valid.
       //
       pr.pull_request.app_id = app_id;
+
+      if (!authorize (pr.repository, pr.sender))
+        throw invalid_request (403, "forbidden");
 
       if (pr.action == "opened" ||
           pr.action == "synchronize")
@@ -604,6 +618,9 @@ namespace brep
         throw invalid_request (400, move (m));
       }
 
+      if (!authorize (ps.repository, ps.sender))
+        throw invalid_request (403, "forbidden");
+
       // We are only interested in branches so ignore everything else.
       //
       if (ps.ref.compare (0, 11, "refs/heads/") != 0)
@@ -654,6 +671,47 @@ namespace brep
 
       throw invalid_request (400, "unexpected event: '" + event + "'");
     }
+  }
+
+  bool ci_github::
+  authorize (const gh_repository& r, const gh_account& s) const
+  {
+    HANDLER_DIAG;
+
+    // @@ We only log the account id since the login is not particularly
+    //    interesting (it can be changed anyway) and it's the id that the
+    //    configuration refers to. Also, this can get noisy for an abusive
+    //    account (one warning per webhook, so at least two per push), so
+    //    perhaps we should rate limit it, if not silence it altogether.
+    //
+    auto reject = [&r, &warn] (const char* w, uint64_t id, const char* d)
+    {
+      warn << "repository " << r.path << ": " << w << ' ' << id << ' ' << d;
+      return false;
+    };
+
+    const set<uint64_t>& da (options_->ci_github_account_deny ());
+
+    if (da.find (r.owner.id) != da.end ())
+      return reject ("owner", r.owner.id, "denied");
+
+    if (da.find (s.id) != da.end ())
+      return reject ("sender", s.id, "denied");
+
+    // Note that we only check the sender against the deny list. Requiring it
+    // to be allowed as well would, for example, prevent outside contributors
+    // from opening PRs in an allowed repository, which is probably not what
+    // we wants.
+    //
+    if (options_->ci_github_account_allow_specified ())
+    {
+      const set<uint64_t>& aa (options_->ci_github_account_allow ());
+
+      if (aa.find (r.owner.id) == aa.end ())
+        return reject ("owner", r.owner.id, "not allowed");
+    }
+
+    return true;
   }
 
   // Let's capitalize the synthetic conclusion check run name to make it
@@ -1869,6 +1927,11 @@ namespace brep
     HANDLER_DIAG;
 
     // Process the request query parameters.
+    //
+    // Note that we don't authorize this request ourselves (we don't have the
+    // repository owner in the service data). But all we do here is
+    // re-request the check suite and the resulting check_suite webhook will
+    // be authorized as usual.
     //
     string repo_id;
     string head_sha;

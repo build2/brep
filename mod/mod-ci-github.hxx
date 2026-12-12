@@ -94,6 +94,13 @@ namespace brep
     virtual void
     init (cli::scanner&) override;
 
+    // Return true if the webhook request is allowed by the
+    // ci-github-account-* options. Otherwise, log the reason as a warning and
+    // return false.
+    //
+    bool
+    authorize (const gh_repository&, const gh_account& sender) const;
+
     // Handle push events (branch push).
     //
     // If warning_success is true, then map result_status::warning to SUCCESS
