@@ -8,6 +8,8 @@
 #include <web/xhtml/serialization.hxx>
 #include <web/server/mime-url-encoding.hxx> // mime_url_encode()
 
+#include <mod/utility.hxx> // parse_number()
+
 #include <mod/jwt.hxx>
 #include <mod/hmac.hxx>
 #include <mod/build.hxx> // build_log_url()
@@ -16,10 +18,6 @@
 #include <mod/mod-ci-github-gq.hxx>
 #include <mod/mod-ci-github-post.hxx>
 #include <mod/mod-ci-github-service-data.hxx>
-
-#include <cerrno>
-#include <cstdlib>   // strtoull()
-#include <stdexcept>
 
 // Resources:
 //
@@ -55,6 +53,7 @@ namespace brep
   ci_github (const ci_github& r, tenant_service_map& tsm)
       : database_module (r),
         ci_start (r),
+        access_control_module (r),
         options_ (r.initialized_ ? r.options_ : nullptr),
         tenant_service_map_ (tsm)
   {
@@ -133,6 +132,18 @@ namespace brep
       ci_start::init (make_shared<options::ci_start> (*options_));
 
       database_module::init (*options_, options_->build_db_retry ());
+
+      if (options_->ci_github_access_control_specified ())
+      {
+        const path& f (options_->ci_github_access_control ());
+
+        if (f.relative ())
+          fail << "ci-github-access-control path must be absolute";
+
+        access_control_module::init (
+          f,
+          strings ({"repository", "repository-owner-id", "event-sender-id"}));
+      }
     }
   }
 
@@ -325,15 +336,11 @@ namespace brep
 
           // Parse the app id value.
           //
-          const char* b (rp.value->c_str ());
-          char* e (nullptr);
-          errno = 0; // We must clear it according to POSIX.
-          app_id = strtoull (b, &e, 10);
-          if (errno == ERANGE || e == b || *e != '\0')
-          {
+          if (optional<uint64_t> n = parse_number (*rp.value))
+            app_id = *n;
+          else
             badreq ("invalid 'app-id' webhook query parameter value: '" +
                     *rp.value + '\'');
-          }
         }
         else if (rp.name == "warning")
         {
@@ -354,6 +361,56 @@ namespace brep
       if (!ai) badreq ("missing 'app-id' webhook query parameter");
       if (!wa) badreq ("missing 'warning' webhook query parameter");
     }
+
+    // Authorize the request based on the repository URL and owner id and the
+    // event sender id. Throw invalid_request with the 403 (Forbidden) or 400
+    // (Bad Request) status code if the request is not or cannot be
+    // authorized.
+    //
+    auto auth = [&event, &trace, this] (const gh_repository& repo,
+                                        const gh_account& sender)
+    {
+      using namespace access_control;
+
+      vector<property> properties ({
+          property {"repository", repo.clone_url},
+          property {"repository-owner-id", to_string (repo.owner.id)},
+          property {"event-sender-id", to_string (sender.id)}});
+
+      auto trace_failure = [&event, &repo, &sender, &trace]
+                           (const string& desc, const string& reason)
+      {
+        trace << desc << " (" << reason << ") for " << event
+              << " event: sender " << sender.id << ", repo owner "
+              << repo.owner.id << ", repo " << repo.clone_url;
+      };
+
+      try
+      {
+        if (optional<authorize_result> r = authorize (properties))
+        {
+          if (r->status == status::deny)
+          {
+            const string& rs (r->reason ? *r->reason : "access denied");
+
+            if (verb_ >= 3)
+              trace_failure ("request not authorized", rs);
+
+            throw invalid_request (403, rs);
+          }
+        }
+      }
+      catch (const invalid_argument& e)
+      {
+        // Don't expose the authorization failure details for security reason,
+        // but trace all the details.
+        //
+        if (verb_ >= 3)
+          trace_failure ("unable to authorize request", e.what ());
+
+        throw invalid_request (400, "invalid request properties");
+      }
+    };
 
     // There is a webhook event (specified in the x-github-event header) and
     // each event contains a bunch of actions (specified in the JSON request
@@ -389,6 +446,9 @@ namespace brep
         fail << "webhook check_suite app.id " << cs.check_suite.app_id
              << " does not match app-id query parameter " << app_id;
       }
+
+      if (options_->ci_github_access_control_specified ())
+        auth (cs.repository, cs.sender);
 
       if (cs.action == "requested")
       {
@@ -447,6 +507,9 @@ namespace brep
              << " does not match app-id query parameter " << app_id;
       }
 
+      if (options_->ci_github_access_control_specified ())
+        auth (cr.repository, cr.sender);
+
       if (cr.action == "rerequested")
       {
         // Someone manually requested to re-run a specific check run.
@@ -491,6 +554,9 @@ namespace brep
 
         throw invalid_request (400, move (m));
       }
+
+      if (options_->ci_github_access_control_specified ())
+        auth (pr.repository, pr.sender);
 
       // Store the app-id webhook query parameter in the gh_pull_request_event
       // object (see gh_pull_request for an explanation).
@@ -603,6 +669,9 @@ namespace brep
 
         throw invalid_request (400, move (m));
       }
+
+      if (options_->ci_github_access_control_specified ())
+        auth (ps.repository, ps.sender);
 
       // We are only interested in branches so ignore everything else.
       //

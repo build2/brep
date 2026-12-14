@@ -21,7 +21,9 @@ namespace brep
 
   // Return pointer to the shared build target configurations instance,
   // creating one on the first call. Throw tab_parsing on parsing error,
-  // io_error on the underlying OS error. Note: not thread-safe.
+  // io_error on the underlying OS error.
+  //
+  // Note: not thread-safe.
   //
   static shared_ptr<const build_target_configs>
   shared_build_config (const path& p)
@@ -44,7 +46,9 @@ namespace brep
 
   // Return pointer to the shared build bot agent public keys map, creating
   // one on the first call. Throw system_error on the underlying openssl or OS
-  // error. Note: not thread-safe.
+  // error.
+  //
+  // Note: not thread-safe.
   //
   using bot_agent_key_map = map<string, path>;
 
@@ -95,6 +99,8 @@ namespace brep
     }
     catch (const io_error&)
     {
+      // Enrich the error description.
+      //
       ostringstream os;
       os << "unable to convert bbot agent pubkey " << p;
       throw_generic_error (EIO, os.str ().c_str ());
@@ -127,6 +133,8 @@ namespace brep
     }
     catch (const io_error& e)
     {
+      // Enrich the error description.
+      //
       ostringstream os;
       os << "unable to read build configuration '" << bo.build_config ()
          << "': " << e;

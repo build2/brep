@@ -3,15 +3,16 @@
 
 #include <mod/mod-ci-github-gq.hxx>
 
-#include <libbutl/json/parser.hxx>
-#include <libbutl/json/serializer.hxx>
-
-#include <mod/mod-ci-github-post.hxx>
-
 #include <ctime>   // time_t
 #include <chrono>
 #include <thread>  // this_thread::sleep_for()
-#include <cstdlib> // strtoull()
+
+#include <libbutl/json/parser.hxx>
+#include <libbutl/json/serializer.hxx>
+
+#include <mod/utility.hxx> // parse_number()
+
+#include <mod/mod-ci-github-post.hxx>
 
 using namespace std;
 using namespace butl;
@@ -478,13 +479,10 @@ namespace brep
             return 0;
         }
 
-        char* e (nullptr);
-        errno = 0; // We must clear it according to POSIX.
-        uint64_t r (strtoull (h.value->c_str (), &e, 10));
-        if (errno == ERANGE || e == h.value->c_str () || *e != '\0')
+        if (optional<uint64_t> n = parse_number (*h.value))
+          return *n;
+        else
           throw runtime_error ("invalid '" + h.name + "' header value");
-
-        return r;
       };
 
       if      (h.name == "x-ratelimit-limit")     r.limit = hval ();

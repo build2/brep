@@ -41,10 +41,11 @@ ci (const ci& r)
     :
 #ifndef BREP_CI_TENANT_SERVICE_UNLOADED
       handler (r),
-  #else
+#else
       database_module (r),
 #endif
       ci_start (r),
+      access_control_module (r),
       options_ (r.initialized_ ? r.options_ : nullptr),
       form_ (r.initialized_ || r.form_ == nullptr
              ? r.form_
@@ -112,6 +113,16 @@ init (scanner& s)
 
     database_module::init (*options_, options_->build_db_retry ());
 #endif
+
+    if (options_->ci_access_control_specified ())
+    {
+      const path& f (options_->ci_access_control ());
+
+      if (f.relative ())
+        fail << "ci-access-control path must be absolute";
+
+      access_control_module::init (f, strings ({"repository"}));
+    }
 
     if (options_->root ().empty ())
       options_->root (dir_path ("/"));
@@ -249,6 +260,55 @@ handle (request& rq, response& rs)
 
   if (rl.empty () || rl.local ())
     return respond_manifest (400, "invalid repository location");
+
+  // Authorize the request based on the repository URL, unless simulating.
+  //
+  // Note: by default the request is authorized.
+  //
+  if (options_->ci_access_control_specified () && simulate.empty ())
+  {
+    using namespace access_control;
+
+    // Strip the fragment.
+    //
+    repository_url u (rl.url ());
+    u.fragment = nullopt;
+
+    auto trace_failure = [&rl, &u, &trace] (const string& desc,
+                                            const string& reason)
+    {
+      trace << desc << " (" << reason << "): repo location " << rl
+            << ", repo url " << u;
+    };
+
+    try
+    {
+      vector<property> props ({property {"repository", u.string ()}});
+
+      if (optional<authorize_result> r = authorize (props))
+      {
+        if (r->status == status::deny)
+        {
+          const string& rs (r->reason ? *r->reason : "access denied");
+
+          if (verb_ >= 3)
+            trace_failure ("request not authorized", rs);
+
+          return respond_manifest (403, rs);
+        }
+      }
+    }
+    catch (const invalid_argument& e)
+    {
+      // Don't expose the authorization failure details for security reason,
+      // but trace all the details.
+      //
+      if (verb_ >= 3)
+        trace_failure ("unable to authorize request", e.what ());
+
+      return respond_manifest (400, "invalid request properties");
+    }
+  }
 
   // Parse the package name[/version] arguments.
   //

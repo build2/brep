@@ -24,7 +24,7 @@ The package submission functionality allows uploading of one or more package
 archives as well as additional, repository-specific information via the HTTP
 \c{POST} method using the \c{multipart/form-data} content type. The
 implementation in \c{brep} only handles uploading as well as basic
-verification (checksum, duplicates) expecting the rest of the submission and
+verification (checksums, duplicates) expecting the rest of the submission and
 publishing logic to be handled by a separate entity according to the
 repository policy. Such an entity can be notified by \c{brep} about a new
 submission as an invocation of the \i{handler program} (as part of the HTTP
@@ -66,17 +66,17 @@ ordered list of \c{sha256sum} parameters.|
 Each submission is saved as a subdirectory in the \c{submit-data} directory
 with a 12-character abbreviated submission checksum as its name.|
 
-\li|Save the package archive into a temporary directory and verify its
-checksum.
+\li|Save the package archives into a temporary directory and verify their
+checksums.
 
 A temporary subdirectory is created in the \c{submit-temp} directory, the
-package archive is saved into it using the submitted name, and its checksum
-is calculated and compared to the submitted checksum.|
+package archives are saved into it using the submitted names, and their
+checksums are calculated and compared to the submitted checksums.|
 
 \li|Save the submission request manifest into the temporary directory.
 
 The submission request manifest is saved as \c{request.manifest} into the
-temporary subdirectory next to the archive.|
+temporary subdirectory next to the archives.|
 
 \li|Make the temporary submission directory permanent.
 
@@ -112,7 +112,7 @@ followed by a numeric extension to its name (for example,
 (HTTP client error), then the directory is removed. If the directory is left
 in place by the handler or is saved for troubleshooting, then the submission
 result manifest is saved as \c{result.manifest} into this directory, next to
-the request manifest and archive.
+the request manifest and archives.
 
 If \c{submit-handler-timeout} is configured and the handler program does not
 exit in the allotted time, then it is killed and its termination is treated as

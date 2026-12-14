@@ -12,9 +12,11 @@
 #include <mod/module.hxx>
 #include <mod/module-options.hxx>
 
+#include <mod/access-control-module.hxx>
+
 namespace brep
 {
-  class submit: public handler
+  class submit: public handler, private access_control_module
   {
   public:
     submit () = default;

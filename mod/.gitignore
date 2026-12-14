@@ -1,1 +1,7 @@
 *-options.?xx
+
+# Unit test executables and Testscript output directories
+# (can be symlinks).
+#
+*.test
+test-*.test

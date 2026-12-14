@@ -39,6 +39,13 @@ namespace brep
   //
   void
   sleep_before_retry (size_t retry, size_t max_time = 100);
+
+  // Try to parse a string as a non-negative number returning nullopt if the
+  // argument is not a valid number or the number is greater than the
+  // specified maximum.
+  //
+  optional<uint64_t>
+  parse_number (const string&, uint64_t max = UINT64_MAX);
 }
 
 #endif // MOD_UTILITY_HXX

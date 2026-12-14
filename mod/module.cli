@@ -797,6 +797,28 @@ namespace brep
          the handler does not exit in the allotted time, then it is killed and
          its termination is treated as abnormal."
       }
+
+      path submit-access-control
+      {
+        "<file>",
+        "The package submission access control file. If specified, then
+         \cb{brep} will be authorizing submission requests, matching the rules
+         in the file to the HTTP request parameters. For example:
+
+         \
+         deny-control: {
+           match-wildcard: 'https://git.example.com/cgit/*'
+           deny-reason: 'policy violation'}
+         \
+
+         If the request is not authorized, \cb{brep} will respond with the 403
+         HTTP status code (Forbidden) in the response manifest. See the
+         INSTALL documentation for the details on the authorization rules file
+         notation and \l{brep The \cb{build2} Repository Interface Manual} for
+         details on the package submission protocol. The \cb{brep} instance
+         needs to be restarted after modifying <file> for the changes to take
+         effect. Note that the path must be absolute."
+      }
     };
 
     class ci_start: repository_email
@@ -863,6 +885,28 @@ namespace brep
          element of the CI page. If unspecified, then no CI page will be
          displayed. Note that the file path must be absolute."
       }
+
+      path ci-access-control
+      {
+        "<file>",
+        "The package CI access control file. If specified, then \cb{brep} will
+         be authorizing CI requests, matching the rules in the file to the
+         \cb{repository} request parameter. For example:
+
+         \
+         deny-repository: {
+           match-wildcard: 'https://git.example.com/cgit/*'
+           deny-reason: 'policy violation'}
+         \
+
+         If the request is not authorized, \cb{brep} will respond with the 403
+         HTTP status code (Forbidden) in the response manifest. See the
+         INSTALL documentation for the details on the authorization rules file
+         notation and \l{brep The \cb{build2} Repository Interface Manual} for
+         details on the package CI protocol. The \cb{brep} instance needs to
+         be restarted after modifying <file> for the changes to take
+         effect. Note that the path must be absolute."
+      }
     };
 
     class ci_cancel: build, build_db, handler
@@ -921,6 +965,37 @@ namespace brep
          cumulative statistics in the aggregate reporting mode. If 0 (default)
          is specified, then a CI job is allowed to use all the API calls which
          remain in the current rate limit window."
+      }
+
+      path ci-github-access-control
+      {
+        "<file>",
+        "The GitHub CI access control file. If specified, then \cb{brep} will
+
+         be authorizing the CI requests, matching the rules in the file to the
+         following request properties: \cb{repository} (GitHub repository
+         URL), \cb{repository-owner-id} (GitHub repository owner id), and
+         \cb{event-sender-id} (GitHub webhook event sender id). For example:
+
+         \
+         deny-repository: {
+           match-wildcard: 'https://github.com/<username>/*'
+           deny-reason: 'policy violation'}
+
+         deny-repository-owner-id: {match-number: <number>, deny-reason: 'bot'}
+
+         repository: {
+           match-wildcard: 'https://github.com/<organization>/<project>*'
+           deny-reason: 'policy violation'
+           deny-event-sender-id: {match-number: <number>}
+           deny-event-sender-id: {match-number: <number>}}
+         \
+
+         If the request is not authorized, \cb{brep} will respond with the 403
+         HTTP status code (Forbidden). See the INSTALL documentation for the
+         details on the authorization rules file notation. The \cb{brep}
+         instance needs to be restarted after modifying <file> for the changes
+         to take effect. Note that the path must be absolute."
       }
     };
 

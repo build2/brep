@@ -9,6 +9,7 @@
 
 #include <mod/module-options.hxx>
 #include <mod/database-module.hxx>
+#include <mod/access-control-module.hxx>
 
 #include <mod/ci-common.hxx>
 #include <mod/tenant-service.hxx>
@@ -25,7 +26,8 @@ namespace brep
                    public tenant_service_build_unloaded,
                    public tenant_service_build_queued,
                    public tenant_service_build_building,
-                   public tenant_service_build_built
+                   public tenant_service_build_built,
+                   private access_control_module
   {
   public:
     explicit

@@ -30,6 +30,7 @@ using namespace brep::cli;
 brep::submit::
 submit (const submit& r)
     : handler (r),
+      access_control_module (r),
       options_ (r.initialized_ ? r.options_ : nullptr),
       form_ (r.initialized_ || r.form_ == nullptr
              ? r.form_
@@ -93,6 +94,23 @@ init (scanner& s)
     if (options_->submit_handler_specified () &&
         options_->submit_handler ().relative ())
       fail << "submit-handler path must be absolute";
+
+    if (options_->submit_access_control_specified ())
+    {
+      const path& f (options_->submit_access_control ());
+
+      if (f.relative ())
+        fail << "submit-access-control path must be absolute";
+
+      // Note that we don't know the valid property names here, since the
+      // properties correspond to the request parameters and are specific for
+      // the configured handler program. Thus, we just assume that a
+      // potentially misspelled in the file property name may be discovered
+      // later due to the request authorization failure (see
+      // access_control::authorize() for details).
+      //
+      access_control_module::init (f);
+    }
 
     if (options_->root ().empty ())
       options_->root (dir_path ("/"));
@@ -252,6 +270,75 @@ handle (request& rq, response& rs)
       400,
       "archive and sha256sum parameters counts mismatch");
 
+  // Verify that unknown parameter values satisfy the requirements (contain
+  // only UTF-8 encoded graphic characters plus '\t', '\r', and '\n').
+  //
+  // Actually, the expected ones must satisfy too, so check them as well.
+  //
+  string what;
+  for (const name_value& nv: rps)
+  {
+    if (nv.value &&
+        !utf8 (*nv.value, what, codepoint_types::graphic, U"\n\r\t"))
+      return respond_manifest (400,
+                               "invalid parameter " + nv.name + ": " + what);
+  }
+
+  // Authorize the request based on the request parameters, unless simulating.
+  //
+  // Note: by default the request is authorized.
+  //
+  if (options_->submit_access_control_specified () && simulate.empty ())
+  {
+    using namespace access_control;
+
+    vector<property> props;
+    props.reserve (rps.size ());
+
+    for (const name_value& nv: rps)
+      props.push_back (property {nv.name, nv.value ? *nv.value : ""});
+
+    // Trace the authorization failure, together with the request properties
+    // used for authorization.
+    //
+    auto trace_failure = [&props, &trace] (const string& desc,
+                                           const string& reason)
+    {
+      diag_record dr (trace);
+      dr << desc << " (" << reason << "): ";
+
+      for (const property& p: props)
+        dr << (&p == &props[0] ? "" : ", ") << "'" << p.name << "'='"
+           << p.value << "'";
+    };
+
+    try
+    {
+      if (optional<authorize_result> r = authorize (props))
+      {
+        if (r->status == status::deny)
+        {
+          const string& rs (r->reason ? *r->reason : "access denied");
+
+          if (verb_ >= 3)
+            trace_failure ("request not authorized", rs);
+
+          return respond_manifest (403, rs);
+        }
+      }
+    }
+    catch (const invalid_argument& e)
+    {
+      // Don't expose the authorization failure details for security reason,
+      // but trace all the details.
+      //
+      if (verb_ >= 3)
+        trace_failure ("unable to authorize request", e.what ());
+
+      return respond_manifest (400, "invalid request properties");
+    }
+  }
+
   // Calculate the submission checksum over the ordered archive checksums.
   //
   string sha256sum;
@@ -279,20 +366,6 @@ handle (request& rq, response& rs)
       cs.append (s);
 
     sha256sum = cs.string ();
-  }
-
-  // Verify that unknown parameter values satisfy the requirements (contain
-  // only UTF-8 encoded graphic characters plus '\t', '\r', and '\n').
-  //
-  // Actually, the expected ones must satisfy too, so check them as well.
-  //
-  string what;
-  for (const name_value& nv: rps)
-  {
-    if (nv.value &&
-        !utf8 (*nv.value, what, codepoint_types::graphic, U"\n\r\t"))
-      return respond_manifest (400,
-                               "invalid parameter " + nv.name + ": " + what);
   }
 
   // Note that from now on, the result manifest we respond with will contain

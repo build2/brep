@@ -473,7 +473,64 @@ branch pushes and pull requests in repositories into which one of these Apps
 has been installed.
 
 
-7. Optimize CSS
+7. Configure requests authorization
+
+The package submission and CI request services provide support for the
+requests authorization functionality. To configure authorization you will need
+to specify the authorization rules file(s) using the following configuration
+options:
+
+  submit-access-control     path/to/submissions-authorization-rules.json5e
+  ci-access-control         path/to/ci-authorization-rules.json5e
+  ci-github-access-control  path/to/ci-github-authorization-rules.json5e
+
+The authorization rules file contains a newline separated list of rules and
+rule groups. A rule group may contain rules and/or other rule groups, which
+specify common attributes for the nested rules (authorization condition,
+etc). Each rule and group is represented by an object member in the JSON5E
+based notation. Specifically, the notation is as follows:
+
+rules-file:
+  *(rule-or-group)
+
+rule-or-group: allow-rule|deny-rule|rule-group
+
+allow-rule: 'allow-'<property> ':' '{' predicate '}'
+deny-rule:  'deny-'<property>  ':' '{' predicate [sep deny-reason] '}'
+
+predicate: match-regex|match-wildcard|match-number
+
+match-regex:    'match-regex'    ':' <regex>
+match-wildcard: 'match-wildcard' ':' <wildcard>
+match-number:   'match-number'   ':' <uint64>
+
+deny-reason: 'deny-reason' ':' <string>
+
+rule-group: <property> ':' '{' predicate [sep deny-reason] (sep rule-or-group)+ '}'
+
+sep: ',' | <newline>
+
+The <property> terminal denotes the name of a request property, meaningful for
+a specific service. See the documentation for the *-access-control
+configuration options for the acceptable property names.
+
+Each rule and rule group defines the match condition, which is a pair of the
+request property name (<property>) and the predicate to be evaluated for the
+property value (match-*).
+
+While parsing, each rule group is expanded into the list of rules it contains,
+recursively. The resulting rules contain their own conditions plus conditions
+of all their enclosing groups. If a deny rule doesn't specify a reason, then
+the one specified in the most nested enclosing group, if present, is used for
+this rule.
+
+A rule matches the request, if all its conditions evaluate to true for the
+request properties. The outcome of the request authorization is the status of
+the first rule which matches the request. If no rule matches, then the outcome
+is 'allow'.
+
+
+8. Optimize CSS
 
 This step is optional and involves optimizing the CSS files used by brep. For
 example, using the sassc(1) command line tool:
@@ -482,7 +539,7 @@ $ cd install/share/brep/www/
 $ for i in *.scss; do sassc -s compressed $i `basename -s .scss $i`.css; done
 
 
-8. Setup Periodic Loader, Cleaner, and Monitor Execution
+9. Setup Periodic Loader, Cleaner, and Monitor Execution
 
 Initially this guide suggested using systemd user session support to run the
 loader, cleaner, and monitor. However, the current state of user sessions has
@@ -521,7 +578,7 @@ list of toolchain names (and optionally versions) used in the brep build
 infrastructure.
 
 
-8.a Setup Periodic Loader, Cleaner, and Monitor Execution with cron
+9.a Setup Periodic Loader, Cleaner, and Monitor Execution with cron
 
 The following crontab entries will execute the loader every five minutes, the
 tenants, builds, and binary distribution cleaners once a day at midnight, and
@@ -559,7 +616,7 @@ version:
 $HOME/install/bin/brep-load-with-metadata --timeout 60 /home/brep/public-metdata $HOME/config/loadtab
 
 
-8.b Setup Periodic Loader, Cleaner, and Monitor Execution with systemd
+9.b Setup Periodic Loader, Cleaner, and Monitor Execution with systemd
 
 In this version we will use the systemd user session to periodically run the
 loader, cleaner, and monitor as the brep user. If your installation doesn't
@@ -609,7 +666,7 @@ $ systemctl --user enable brep-clean.timer
 $ systemctl --user enable brep-monitor.timer
 
 
-9. Upgrade Procedure
+10. Upgrade Procedure
 
 During upgrade we will stop apache for what should normally be a short period
 of time. To ensure that there are no surprises, for production environments it
