@@ -863,6 +863,21 @@ namespace brep
          element of the CI page. If unspecified, then no CI page will be
          displayed. Note that the file path must be absolute."
       }
+
+      path ci-access-control
+      {
+        "<file>",
+        "The package CI access control rules file. If specified, then
+         \cb{brep} will be authorizing the CI requests, matching the access
+         control rules it contains to the request properties: \cb{repository}
+         (\cb{bpkg} repository location that contains the packages to be
+         tested). If the request processing is not authorized, \cb{brep} will
+         respond with the 403 HTTP status code (Forbidden) in the response
+         manifest. See \l{brep The \cb{build2} Repository Interface Manual}
+         for more information. The \cb{brep} instance needs to be restarted
+         after modifying <file> for the changes to take effect. Note that the
+         path must be absolute."
+      }
     };
 
     class ci_cancel: build, build_db, handler

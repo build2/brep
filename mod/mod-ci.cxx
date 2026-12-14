@@ -106,6 +106,16 @@ init (scanner& s)
       }
     }
 
+    if (options_->ci_access_control_specified ())
+    {
+      const path& f (options_->ci_access_control ());
+
+      if (f.relative ())
+        fail << "ci-access-control path must be absolute";
+
+      access_control_module::init (f, strings ({"repository"}));
+    }
+
 #ifdef BREP_CI_TENANT_SERVICE_UNLOADED
     if (!options_->build_config_specified ())
       fail << "package building functionality must be enabled";
@@ -249,6 +259,24 @@ handle (request& rq, response& rs)
 
   if (rl.empty () || rl.local ())
     return respond_manifest (400, "invalid repository location");
+
+  // Authorize the request, if the CI requests authorization is enabled.
+  //
+  if (options_->ci_access_control_specified ())
+  {
+    using namespace access_control;
+
+    vector<property> properties ({property ("repository", rl.string ())});
+
+    // Note: by default the request is authorized.
+    //
+    if (optional<authorize_result> r = authorize (properties))
+    {
+      if (r->status == status::deny)
+        return respond_manifest (403,
+                                 (r->reason ? *r->reason : "access forbidden"));
+    }
+  }
 
   // Parse the package name[/version] arguments.
   //

@@ -29,15 +29,34 @@ libu_src = options-types        \
            types-parsers        \
            build-target-config  \
            build-package-config \
+           access-control       \
            utility
 
-mod{brep}: {hxx ixx txx cxx}{* -module-options -{$libu_src}}               \
+mod{brep}: {hxx ixx txx cxx}{* -module-options -{$libu_src} -*.test...}   \
            libus{mod} ../libbrep/lib{brep} ../web/server/libus{web-server} \
            $libs
 
 {libue libus}{mod}: {hxx ixx     cxx}{module-options} \
                     {hxx ixx txx cxx}{+{$libu_src}  } \
                     $libs
+
+# Unit tests.
+#
+exe{*.test}:
+{
+  test = true
+  install = false
+}
+
+for t: cxx{*.test...}
+{
+  d = $directory($t)
+  n = $name($t)...
+  b = $path.base($name($t))
+
+  ./: $d/exe{$n}: $t $d/{hxx ixx txx}{+$n} $d/testscript{+$n}
+  $d/exe{$n}: libue{mod}: bin.whole = false
+}
 
 # Add support for tenant-associated service notifications to the CI module for
 # the debugging of the notifications machinery.

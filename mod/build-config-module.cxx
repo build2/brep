@@ -95,6 +95,8 @@ namespace brep
     }
     catch (const io_error&)
     {
+      // Enrich the error description.
+      //
       ostringstream os;
       os << "unable to convert bbot agent pubkey " << p;
       throw_generic_error (EIO, os.str ().c_str ());
@@ -127,6 +129,8 @@ namespace brep
     }
     catch (const io_error& e)
     {
+      // Enrich the error description.
+      //
       ostringstream os;
       os << "unable to read build configuration '" << bo.build_config ()
          << "': " << e;

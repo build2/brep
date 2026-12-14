@@ -17,6 +17,7 @@
 
 #include <mod/ci-common.hxx>
 #include <mod/database-module.hxx>
+#include <mod/access-control-module.hxx>
 
 #if defined(BREP_CI_TENANT_SERVICE_UNLOADED) && !defined(BREP_CI_TENANT_SERVICE)
 #  error BREP_CI_TENANT_SERVICE must be defined if BREP_CI_TENANT_SERVICE_UNLOADED is defined
@@ -34,6 +35,7 @@ namespace brep
 #else
             public database_module,
 #endif
+            private access_control_module,
             private ci_start
 #ifdef BREP_CI_TENANT_SERVICE
           , public tenant_service_build_queued,
