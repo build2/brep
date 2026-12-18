@@ -534,7 +534,7 @@ namespace brep
     os << "node_id: " << rep.node_id
        << ", path: " << rep.path
        << ", clone_url: " << rep.clone_url
-       << ", owner { " << rep.owner << " }";
+       << ", owner: { " << rep.owner << " }";
 
     return os;
   }
@@ -609,10 +609,10 @@ namespace brep
   operator<< (ostream& os, const gh_check_suite_event& cs)
   {
     os << "action: " << cs.action;
-    os << ", check_suite { " << cs.check_suite << " }";
-    os << ", repository { "  << cs.repository << " }";
-    os << ", installation { " << cs.installation << " }";
-    os << ", sender { " << cs.sender << " }";
+    os << ", check_suite: { " << cs.check_suite << " }";
+    os << ", repository: { "  << cs.repository << " }";
+    os << ", installation: { " << cs.installation << " }";
+    os << ", sender: { " << cs.sender << " }";
 
     return os;
   }
@@ -654,10 +654,10 @@ namespace brep
   operator<< (ostream& os, const gh_check_run_event& cr)
   {
     os << "action: " << cr.action;
-    os << ", check_run { " << cr.check_run << " }";
-    os << ", repository { "  << cr.repository << " }";
-    os << ", installation { " << cr.installation << " }";
-    os << ", sender { " << cr.sender << " }";
+    os << ", check_run: { " << cr.check_run << " }";
+    os << ", repository: { "  << cr.repository << " }";
+    os << ", installation: { " << cr.installation << " }";
+    os << ", sender: { " << cr.sender << " }";
 
     return os;
   }
@@ -701,11 +701,11 @@ namespace brep
   operator<< (ostream& os, const gh_pull_request_event& pr)
   {
     os << "action: " << pr.action;
-    os << ", pull_request { " << pr.pull_request << " }";
+    os << ", pull_request: { " << pr.pull_request << " }";
     os << ", before: " << (pr.before ? *pr.before : "null");
-    os << ", repository { "  << pr.repository << " }";
-    os << ", installation { " << pr.installation << " }";
-    os << ", sender { " << pr.sender << " }";
+    os << ", repository: { "  << pr.repository << " }";
+    os << ", installation: { " << pr.installation << " }";
+    os << ", sender: { " << pr.sender << " }";
 
     return os;
   }
@@ -758,9 +758,9 @@ namespace brep
        << ", after: " << p.after
        << ", forced: " << p.forced
        << ", deleted: " << p.deleted
-       << ", repository { "  << p.repository << " }"
-       << ", installation { " << p.installation << " }"
-       << ", sender { " << p.sender << " }";
+       << ", repository: { "  << p.repository << " }"
+       << ", installation: { " << p.installation << " }"
+       << ", sender: { " << p.sender << " }";
 
     return os;
   }
