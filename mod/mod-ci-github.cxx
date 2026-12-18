@@ -133,6 +133,17 @@ namespace brep
       ci_start::init (make_shared<options::ci_start> (*options_));
 
       database_module::init (*options_, options_->build_db_retry ());
+
+      if (options_->ci_github_access_control_specified ())
+      {
+        const path& f (options_->ci_github_access_control ());
+
+        if (f.relative ())
+          fail << "ci-github-access-control path must be absolute";
+
+        access_control_module::init (
+          f, strings ({"repository", "github-owner-id", "github-sender-id"}));
+      }
     }
   }
 
@@ -355,6 +366,28 @@ namespace brep
       if (!wa) badreq ("missing 'warning' webhook query parameter");
     }
 
+    auto auth = [this] (const gh_repository& repo, const gh_account& sender)
+    {
+      // Authorize the request, if the CI requests authorization is enabled.
+      //
+      if (options_->ci_github_access_control_specified ())
+      {
+        using namespace access_control;
+
+        vector<property> properties ({
+            property ("repository", repo.clone_url),
+            property ("github-owner-id", to_string (repo.owner.id)),
+            property ("github-sender-id", to_string (sender.id))});
+
+        if (optional<authorize_result> r = authorize (properties))
+        {
+          if (r->status == status::deny)
+            throw invalid_request (
+              403, r->reason ? *r->reason : "access forbidden");
+        }
+      }
+    };
+
     // There is a webhook event (specified in the x-github-event header) and
     // each event contains a bunch of actions (specified in the JSON request
     // body).
@@ -389,6 +422,8 @@ namespace brep
         fail << "webhook check_suite app.id " << cs.check_suite.app_id
              << " does not match app-id query parameter " << app_id;
       }
+
+      auth (cs.repository, cs.sender);
 
       if (cs.action == "requested")
       {
@@ -447,6 +482,8 @@ namespace brep
              << " does not match app-id query parameter " << app_id;
       }
 
+      auth (cr.repository, cr.sender);
+
       if (cr.action == "rerequested")
       {
         // Someone manually requested to re-run a specific check run.
@@ -491,6 +528,8 @@ namespace brep
 
         throw invalid_request (400, move (m));
       }
+
+      auth (pr.repository, pr.sender);
 
       // Store the app-id webhook query parameter in the gh_pull_request_event
       // object (see gh_pull_request for an explanation).
@@ -603,6 +642,8 @@ namespace brep
 
         throw invalid_request (400, move (m));
       }
+
+      auth (ps.repository, ps.sender);
 
       // We are only interested in branches so ignore everything else.
       //

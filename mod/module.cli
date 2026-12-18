@@ -937,6 +937,25 @@ namespace brep
          is specified, then a CI job is allowed to use all the API calls which
          remain in the current rate limit window."
       }
+
+      path ci-github-access-control
+      {
+        // @@ Should we call properties just owner-id and sender-id given the
+        //    rules files is specified for ci-github-access-control option?
+        //    If not, should we rename the repository property to
+        //    github-repository then?
+        //
+        "<file>",
+        "The GitHub CI access control rules file. If specified, then
+         \cb{brep} will be authorizing the CI requests, matching the access
+         control rules it contains to the request properties: \cb{repository}
+         (GitHub repository URL), \cb{github-owner-id} (GitHub repository
+         owner id), and \cb{github-sender-id} (GitHub webhook event sender
+         id). If the request processing is not authorized, \cb{brep} will
+         respond with the 403 HTTP status code (Forbidden). The \cb{brep}
+         instance needs to be restarted after modifying <file> for the changes
+         to take effect. Note that the path must be absolute."
+      }
     };
 
     class upload: build, build_db, build_upload, repository_email, handler
