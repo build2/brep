@@ -67,7 +67,10 @@ package_query (const brep::params::advanced_search& params)
   using namespace brep;
   using query = query<T>;
 
-  query q (query::internal_repository.canonical_name.is_not_null ());
+  // Note that the multi-tenant mode is currently not supported.
+  //
+  query q (query::internal_repository.canonical_name.is_not_null () &&
+           query::id.tenant == "");
 
   // Note that there is no error reported if the filter parameters parsing
   // fails. Instead, it is considered that no package builds match such a
@@ -145,8 +148,9 @@ handle (request& rq, response& rs)
   // Thus, let's keep it simple for now and just respond with the 501 status
   // code (not implemented) if such a mode is detected.
   //
-  // NOTE: don't forget to update TR_PROJECT::operator() when/if this mode is
-  //       supported.
+  // NOTE: Don't forget to update TR_PROJECT::operator() when/if this mode is
+  //       supported. Also, update package_query() which currently just
+  //       filters out packages with non-empty tenant ids.
   //
   if (!tenant.empty ())
     throw invalid_request (501, "not implemented");
@@ -277,9 +281,6 @@ handle (request& rq, response& rs)
 
   for (package& p: package_db_->query<package> (q))
   {
-    if (!p.id.tenant.empty ())
-      throw invalid_request (501, "not implemented");
-
     if (n++ == res_page)
     {
       if (p.project == prj)
